@@ -495,16 +495,34 @@ export class GrimoirePlotter2D {
   }
 
   private drawHoverTooltip(element: GeometryElement, mousePos: Point2D) {
+    let title = "Geometry Element";
+    let desc = `Type: ${element.type}`;
+    let color = this.theme.selectionStroke;
+
+    if (element.layerId === "target_contours") {
+      title = "Target Cut Shape";
+      desc = "Your original part outline";
+      color = this.theme.targetCut;
+    } else if (element.layerId === "spindle_path") {
+      title = "Spindle Path";
+      desc = "Steering path the CNC head follows";
+      color = this.theme.spindlePath;
+    } else if (element.layerId === "swivels") {
+      title = "Corner Swivel Arc";
+      desc = "In-place blade turn at sharp corner";
+      color = this.theme.swivelArc;
+    } else if (element.layerId === "rapids") {
+      title = "Rapid Move";
+      desc = "Air travel between cuts";
+      color = this.theme.rapidMove;
+    }
+
     CADTooltipRenderer.render(this.ctx, this.width, this.height, {
       anchorX: mousePos.x,
       anchorY: mousePos.y,
-      headerTitle: `${element.type.toUpperCase()} ELEMENT`,
-      headerColor: this.theme.selectionStroke,
-      detailLines: [
-        `ID: ${element.id}`,
-        `Layer: ${element.layerId}`,
-      ],
-      footerTip: "Click to select, drag to translate (in move mode).",
+      headerTitle: title,
+      headerColor: color,
+      detailLines: [desc],
     });
   }
 
