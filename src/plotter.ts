@@ -174,63 +174,29 @@ export class GrimoirePlotter2D {
     };
   }
 
-  public fitView(paddingPx = 60) {
+  public fitView(paddingPx = 50) {
     let bbox: BoundingBox2D;
 
     if (this.toolpathSegments.length > 0) {
       bbox = GeomMath.computeToolpathBoundingBox(this.toolpathSegments);
     } else if (this.elements.length > 0) {
       bbox = GeomMath.computeBoundingBox(this.elements);
+    } else if (this.sheetConfig && this.sheetConfig.visible !== false) {
+      bbox = {
+        minX: 0,
+        minY: 0,
+        maxX: this.sheetConfig.width,
+        maxY: this.sheetConfig.height,
+        width: Math.max(1, this.sheetConfig.width),
+        height: Math.max(1, this.sheetConfig.height),
+      };
     } else {
       bbox = { minX: 0, minY: 0, maxX: 100, maxY: 100, width: 100, height: 100 };
     }
 
-    if (this.sheetConfig && this.sheetConfig.visible !== false) {
-      let sMinX = 0;
-      let sMinY = 0;
-      let sMaxX = this.sheetConfig.width;
-      let sMaxY = this.sheetConfig.height;
-
-      if (this.sheetConfig.datumPosition === "center") {
-        sMinX = -this.sheetConfig.width / 2;
-        sMinY = -this.sheetConfig.height / 2;
-        sMaxX = this.sheetConfig.width / 2;
-        sMaxY = this.sheetConfig.height / 2;
-      } else if (this.sheetConfig.datumPosition === "top-left") {
-        sMinX = 0;
-        sMinY = -this.sheetConfig.height;
-        sMaxX = this.sheetConfig.width;
-        sMaxY = 0;
-      }
-
-      if (this.toolpathSegments.length > 0 || this.elements.length > 0) {
-        const combMinX = Math.min(bbox.minX, sMinX);
-        const combMinY = Math.min(bbox.minY, sMinY);
-        const combMaxX = Math.max(bbox.maxX, sMaxX);
-        const combMaxY = Math.max(bbox.maxY, sMaxY);
-        bbox = {
-          minX: combMinX,
-          minY: combMinY,
-          maxX: combMaxX,
-          maxY: combMaxY,
-          width: Math.max(1, combMaxX - combMinX),
-          height: Math.max(1, combMaxY - combMinY),
-        };
-      } else {
-        bbox = {
-          minX: sMinX,
-          minY: sMinY,
-          maxX: sMaxX,
-          maxY: sMaxY,
-          width: Math.max(1, this.sheetConfig.width),
-          height: Math.max(1, this.sheetConfig.height),
-        };
-      }
-    }
-
     const scaleX = (this.width - paddingPx * 2) / Math.max(1, bbox.width);
     const scaleY = (this.height - paddingPx * 2) / Math.max(1, bbox.height);
-    this.scale = Math.max(0.05, Math.min(scaleX, scaleY, 500.0));
+    this.scale = Math.max(0.05, Math.min(scaleX, scaleY, 100.0));
 
     const midX = (bbox.minX + bbox.maxX) / 2;
     const midY = (bbox.minY + bbox.maxY) / 2;
