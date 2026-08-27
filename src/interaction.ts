@@ -55,7 +55,7 @@ export class InteractionManager {
 
     for (let i = elements.length - 1; i >= 0; i--) {
       const el = elements[i];
-      if (el.visible === false || el.locked === true) continue;
+      if (!el || el.visible === false || el.locked === true) continue;
 
       switch (el.type) {
         case "point": {
@@ -81,19 +81,23 @@ export class InteractionManager {
           for (let j = 0; j < el.points.length - 1; j++) {
             const p1 = el.points[j];
             const p2 = el.points[j + 1];
-            const { dist, proj } = Vec2.distToSegment(worldPos, p1, p2);
-            if (dist < minD) {
-              minD = dist;
-              closest = { element: el, distance: dist, hitPoint: proj, vertexIndex: j };
+            if (p1 && p2) {
+              const { dist, proj } = Vec2.distToSegment(worldPos, p1, p2);
+              if (dist < minD) {
+                minD = dist;
+                closest = { element: el, distance: dist, hitPoint: proj, vertexIndex: j };
+              }
             }
           }
           if (el.type === "polygon" && el.points.length > 2) {
             const pFirst = el.points[0];
             const pLast = el.points[el.points.length - 1];
-            const { dist, proj } = Vec2.distToSegment(worldPos, pLast, pFirst);
-            if (dist < minD) {
-              minD = dist;
-              closest = { element: el, distance: dist, hitPoint: proj };
+            if (pFirst && pLast) {
+              const { dist, proj } = Vec2.distToSegment(worldPos, pLast, pFirst);
+              if (dist < minD) {
+                minD = dist;
+                closest = { element: el, distance: dist, hitPoint: proj };
+              }
             }
           }
           break;
@@ -261,7 +265,7 @@ export class InteractionManager {
             ...el,
             start: Vec2.add(el.start, delta),
             control1: Vec2.add(el.control1, delta),
-            control2: el.control2 ? Vec2.add(el.control2, delta) : undefined,
+            ...(el.control2 ? { control2: Vec2.add(el.control2, delta) } : {}),
             end: Vec2.add(el.end, delta),
           };
         case "dimension":

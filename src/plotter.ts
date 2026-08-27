@@ -395,15 +395,21 @@ export class GrimoirePlotter2D {
       ctx.stroke();
     } else if (this.hoveredElement.type === "polyline" || this.hoveredElement.type === "polygon") {
       if (this.hoveredElement.points.length > 1) {
-        const p0 = this.toScreen(this.hoveredElement.points[0]);
-        ctx.beginPath();
-        ctx.moveTo(p0.sx, p0.sy);
-        for (let i = 1; i < this.hoveredElement.points.length; i++) {
-          const pi = this.toScreen(this.hoveredElement.points[i]);
-          ctx.lineTo(pi.sx, pi.sy);
+        const firstPt = this.hoveredElement.points[0];
+        if (firstPt) {
+          const p0 = this.toScreen(firstPt);
+          ctx.beginPath();
+          ctx.moveTo(p0.sx, p0.sy);
+          for (let i = 1; i < this.hoveredElement.points.length; i++) {
+            const pt = this.hoveredElement.points[i];
+            if (pt) {
+              const pi = this.toScreen(pt);
+              ctx.lineTo(pi.sx, pi.sy);
+            }
+          }
+          if (this.hoveredElement.type === "polygon" || this.hoveredElement.isClosed) ctx.closePath();
+          ctx.stroke();
         }
-        if (this.hoveredElement.type === "polygon" || this.hoveredElement.isClosed) ctx.closePath();
-        ctx.stroke();
       }
     }
     ctx.restore();
@@ -460,7 +466,7 @@ export class GrimoirePlotter2D {
       : [0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0];
 
     const minPixelSpacing = 65;
-    let step = candidateSteps[candidateSteps.length - 1];
+    let step: number = candidateSteps[candidateSteps.length - 1] ?? 10;
     for (const c of candidateSteps) {
       if (c * this.scale >= minPixelSpacing) {
         step = c;
@@ -595,12 +601,17 @@ export class GrimoirePlotter2D {
         case "polyline":
         case "polygon": {
           if (el.points.length < 2) break;
-          const p0 = this.toScreen(el.points[0]);
+          const firstPoint = el.points[0];
+          if (!firstPoint) break;
+          const p0 = this.toScreen(firstPoint);
           ctx.beginPath();
           ctx.moveTo(p0.sx, p0.sy);
           for (let i = 1; i < el.points.length; i++) {
-            const pi = this.toScreen(el.points[i]);
-            ctx.lineTo(pi.sx, pi.sy);
+            const currentPoint = el.points[i];
+            if (currentPoint) {
+              const pi = this.toScreen(currentPoint);
+              ctx.lineTo(pi.sx, pi.sy);
+            }
           }
           if (el.type === "polygon" || el.isClosed) ctx.closePath();
           if (el.fillColor) {
@@ -663,7 +674,7 @@ export class GrimoirePlotter2D {
       : [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
 
     const targetPx = 90;
-    let rulerVal = candidateRulers[0];
+    let rulerVal: number = candidateRulers[0] ?? 10;
     for (const r of candidateRulers) {
       if (r * this.scale >= targetPx) {
         rulerVal = r;

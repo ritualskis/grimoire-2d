@@ -59,7 +59,8 @@ describe("Grimoire 2D Plotter Engine", () => {
 
     const translated = im.translateElements(elements, { x: 50, y: 100 });
     const line = translated[0];
-    if (line.type === "line") {
+    expect(line).toBeDefined();
+    if (line && line.type === "line") {
       expect(line.start.x).toBe(50);
       expect(line.start.y).toBe(100);
       expect(line.end.x).toBe(250);

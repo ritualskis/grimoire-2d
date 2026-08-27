@@ -47,6 +47,8 @@ export class PlaybackEngine {
 
     for (let i = 0; i < this.segments.length; i++) {
       const seg = this.segments[i];
+      if (!seg) continue;
+
       const feed =
         seg.feedrate && seg.feedrate > 0
           ? seg.feedrate
@@ -170,13 +172,13 @@ export class PlaybackEngine {
     let idx = 0;
     while (
       idx < this.trajectoryNodes.length - 1 &&
-      this.trajectoryNodes[idx + 1].cumDist < targetDist
+      (this.trajectoryNodes[idx + 1]?.cumDist ?? Infinity) < targetDist
     ) {
       idx++;
     }
 
-    const n0 = this.trajectoryNodes[idx];
-    const n1 = this.trajectoryNodes[Math.min(idx + 1, this.trajectoryNodes.length - 1)];
+    const n0 = this.trajectoryNodes[idx] ?? this.trajectoryNodes[0]!;
+    const n1 = this.trajectoryNodes[Math.min(idx + 1, this.trajectoryNodes.length - 1)] ?? n0;
     const segSpan = n1.cumDist - n0.cumDist;
     const t = segSpan > 1e-7 ? (targetDist - n0.cumDist) / segSpan : 0;
 
@@ -196,7 +198,7 @@ export class PlaybackEngine {
     }
 
     const timeElapsed = clampedProgress * this.totalEstimatedTimeSec;
-    const activeSeg = this.segments[n0.segmentIndex] || this.segments[0];
+    const activeSeg = this.segments[n0.segmentIndex] ?? this.segments[0];
 
     return {
       progress: clampedProgress,
@@ -222,7 +224,9 @@ export class PlaybackEngine {
     if (this.isPlaying) return;
     this.isPlaying = true;
     this.lastTimestamp = performance.now();
-    this.onTelemetryUpdate = onUpdate;
+    if (onUpdate) {
+      this.onTelemetryUpdate = onUpdate;
+    }
 
     const loop = (timestamp: number) => {
       if (!this.isPlaying) return;

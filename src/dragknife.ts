@@ -22,7 +22,7 @@ export class DragKnifePlotterAdapter {
 
     for (let i = 0; i < contours.length; i++) {
       const c = contours[i];
-      if (c.vertices.length < 2) continue;
+      if (!c || c.vertices.length < 2) continue;
 
       elements.push({
         id: `contour_${c.id || i}`,
@@ -35,13 +35,16 @@ export class DragKnifePlotterAdapter {
 
       // Vertex nodes
       for (let j = 0; j < c.vertices.length; j++) {
-        elements.push({
-          id: `contour_${c.id || i}_node_${j}`,
-          type: "point",
-          layerId,
-          point: { x: c.vertices[j].x, y: c.vertices[j].y },
-          radius: 2.5,
-        });
+        const v = c.vertices[j];
+        if (v) {
+          elements.push({
+            id: `contour_${c.id || i}_node_${j}`,
+            type: "point",
+            layerId,
+            point: { x: v.x, y: v.y },
+            radius: 2.5,
+          });
+        }
       }
     }
 
@@ -71,30 +74,38 @@ export class DragKnifePlotterAdapter {
 
     for (let cIdx = 0; cIdx < contours.length; cIdx++) {
       const c = contours[cIdx];
-      if (c.vertices.length < 2) continue;
+      if (!c || c.vertices.length < 2) continue;
 
       for (let i = 0; i < c.vertices.length - 1; i++) {
-        segments.push({
-          id: `cut_${cIdx}_${i}`,
-          motionType: "linear",
-          start: c.vertices[i],
-          end: c.vertices[i + 1],
-          feedrate,
-          layerId,
-          isCut: true,
-        });
+        const vStart = c.vertices[i];
+        const vEnd = c.vertices[i + 1];
+        if (vStart && vEnd) {
+          segments.push({
+            id: `cut_${cIdx}_${i}`,
+            motionType: "linear",
+            start: vStart,
+            end: vEnd,
+            feedrate,
+            layerId,
+            isCut: true,
+          });
+        }
       }
 
       if (c.is_closed && c.vertices.length > 2) {
-        segments.push({
-          id: `cut_${cIdx}_close`,
-          motionType: "linear",
-          start: c.vertices[c.vertices.length - 1],
-          end: c.vertices[0],
-          feedrate,
-          layerId,
-          isCut: true,
-        });
+        const vLast = c.vertices[c.vertices.length - 1];
+        const vFirst = c.vertices[0];
+        if (vLast && vFirst) {
+          segments.push({
+            id: `cut_${cIdx}_close`,
+            motionType: "linear",
+            start: vLast,
+            end: vFirst,
+            feedrate,
+            layerId,
+            isCut: true,
+          });
+        }
       }
     }
 

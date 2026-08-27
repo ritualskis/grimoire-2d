@@ -46,7 +46,7 @@ export const PlotterView: Component<PlotterViewProps> = (props) => {
     if (!canvasRef || !containerRef) return;
     plotter = new GrimoirePlotter2D(canvasRef, {
       unit: props.unit || "mm",
-      toolhead: props.toolhead,
+      ...(props.toolhead ? { toolhead: props.toolhead } : {}),
     });
 
     if (props.toolpath && props.toolpath.length > 0) {
