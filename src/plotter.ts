@@ -359,6 +359,11 @@ export class GrimoirePlotter2D {
     );
 
     c.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+      try {
+        c.setPointerCapture(e.pointerId);
+      } catch {}
+
       const rect = c.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -379,7 +384,24 @@ export class GrimoirePlotter2D {
       c.style.cursor = "grabbing";
     });
 
+    const resetDrag = () => {
+      if (this.isDragging) {
+        this.isDragging = false;
+        c.style.cursor = "crosshair";
+        this.activeDragHit = null;
+        this.hasDragged = false;
+      }
+    };
+
+    c.addEventListener("pointercancel", resetDrag);
+    c.addEventListener("lostpointercapture", resetDrag);
+
     window.addEventListener("pointermove", (e) => {
+      // SAFETY: If no mouse button is currently depressed, ensure dragging is cancelled
+      if (e.buttons === 0) {
+        resetDrag();
+      }
+
       const rect = c.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -388,7 +410,7 @@ export class GrimoirePlotter2D {
       const worldPos = this.toWorld(sx, sy);
       this.mouseWorldPos = worldPos;
 
-      if (this.isDragging) {
+      if (this.isDragging && e.buttons !== 0) {
         const dx = sx - this.dragStartX;
         const dy = sy - this.dragStartY;
 
@@ -409,7 +431,7 @@ export class GrimoirePlotter2D {
           this.elements = this.interactionManager.translateElements(this.elements, worldDelta);
           this.emit("transform", { elements: this.elements });
         } else {
-          // Pan viewport on left click, middle click, right click, or pan mode drag
+          // Pan viewport on drag
           this.offsetX += dx;
           this.offsetY += dy;
         }
@@ -449,6 +471,10 @@ export class GrimoirePlotter2D {
       if (!this.isDragging) return;
       this.isDragging = false;
       c.style.cursor = "crosshair";
+
+      try {
+        c.releasePointerCapture(e.pointerId);
+      } catch {}
 
       if (!this.hasDragged && e.button === 0) {
         // Simple click without drag -> select or clear selection
