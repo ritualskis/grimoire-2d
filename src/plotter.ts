@@ -12,10 +12,12 @@ import { LayerManager } from "./layers";
 import { InteractionManager } from "./interaction";
 import { PlaybackEngine } from "./playback";
 import { ToolheadRenderer } from "./toolheads";
+import { CADTooltipRenderer } from "./tooltip";
+import { DARK_CAD_THEME, type PlotterTheme } from "./theme";
 
 export interface PlotterOptions {
   unit?: Unit;
-  backgroundColor?: string;
+  theme?: PlotterTheme;
   gridEnabled?: boolean;
   axesEnabled?: boolean;
   rulerEnabled?: boolean;
@@ -35,6 +37,7 @@ export class GrimoirePlotter2D {
   public width = 800;
   public height = 600;
 
+  public theme: PlotterTheme = DARK_CAD_THEME;
   public layerManager: LayerManager;
   public interactionManager: InteractionManager;
   public playbackEngine: PlaybackEngine;
@@ -46,10 +49,11 @@ export class GrimoirePlotter2D {
   public isGridVisible = true;
   public isAxesVisible = true;
   public isRulerVisible = true;
-  public backgroundColor = "#0c0f17";
 
   public mouseWorldPos: Point2D | null = null;
+  public mouseScreenPos: Point2D | null = null;
   public activeSnap: SnapResult | null = null;
+  public hoveredElement: GeometryElement | null = null;
 
   private isDraggingViewport = false;
   private isDraggingElements = false;
@@ -65,7 +69,7 @@ export class GrimoirePlotter2D {
     this.ctx = ctx;
 
     this.unit = options.unit || "mm";
-    this.backgroundColor = options.backgroundColor || "#0c0f17";
+    this.theme = options.theme || DARK_CAD_THEME;
     this.isGridVisible = options.gridEnabled !== undefined ? options.gridEnabled : true;
     this.isAxesVisible = options.axesEnabled !== undefined ? options.axesEnabled : true;
     this.isRulerVisible = options.rulerEnabled !== undefined ? options.rulerEnabled : true;
@@ -93,6 +97,11 @@ export class GrimoirePlotter2D {
     this.canvas.height = Math.round(height * dpr);
     this.ctx.resetTransform();
     this.ctx.scale(dpr, dpr);
+    this.render();
+  }
+
+  public setTheme(theme: PlotterTheme) {
+    this.theme = theme;
     this.render();
   }
 
@@ -133,7 +142,7 @@ export class GrimoirePlotter2D {
     };
   }
 
-  public fitView(paddingPx = 50) {
+  public fitView(paddingPx = 60) {
     let bbox: BoundingBox2D;
 
     if (this.toolpathSegments.length > 0) {
@@ -227,7 +236,7 @@ export class GrimoirePlotter2D {
         this.dragStartWorld = world;
         this.dragStartScreen = { x: sx, y: sy };
       } else {
-        const hit = this.interactionManager.hitTest(world, this.elements, 12 / this.scale);
+        const hit = this.interactionManager.hitTest(world, this.elements, 14 / this.scale);
         if (hit) {
           this.interactionManager.select(hit.element.id, e.shiftKey);
           this.emit("select", { element: hit.element, multiSelect: e.shiftKey });
@@ -253,6 +262,7 @@ export class GrimoirePlotter2D {
     const sy = e.clientY - rect.top;
     const world = this.toWorld(sx, sy);
     this.mouseWorldPos = world;
+    this.mouseScreenPos = { x: sx, y: sy };
 
     if (this.isDraggingViewport) {
       this.offsetX = sx - this.dragStartScreen.x;
@@ -270,6 +280,11 @@ export class GrimoirePlotter2D {
       return;
     }
 
+    // Hover hit test
+    const hit = this.interactionManager.hitTest(world, this.elements, 14 / this.scale);
+    this.hoveredElement = hit ? hit.element : null;
+
+    // Snapping detection
     const snap = this.interactionManager.findSnap(
       world,
       this.elements,
@@ -277,7 +292,7 @@ export class GrimoirePlotter2D {
     );
     this.activeSnap = snap;
 
-    this.emit("hover", { screenPos: { x: sx, y: sy }, worldPos: world, snap });
+    this.emit("hover", { screenPos: { x: sx, y: sy }, worldPos: world, snap, hovered: this.hoveredElement });
     this.render();
   }
 
@@ -304,7 +319,7 @@ export class GrimoirePlotter2D {
     ctx.clearRect(0, 0, w, h);
 
     // 1. Background
-    ctx.fillStyle = this.backgroundColor;
+    ctx.fillStyle = this.theme.background;
     ctx.fillRect(0, 0, w, h);
 
     // 2. Grid Layer
@@ -323,7 +338,10 @@ export class GrimoirePlotter2D {
     // 5. Geometry Elements
     this.drawGeometryElements();
 
-    // 6. Active Toolhead Cutter
+    // 6. Hover Halo & Selection Highlight
+    this.drawHoverHalo();
+
+    // 7. Active Toolhead Cutter
     if (this.layerManager.isVisible("toolhead")) {
       const telemetry = this.playbackEngine.getTelemetryAt(
         this.playbackEngine.progress,
@@ -338,15 +356,71 @@ export class GrimoirePlotter2D {
       );
     }
 
-    // 7. Snap Indicator
+    // 8. Snap Indicator
     if (this.activeSnap) {
       this.drawSnapMarker(this.activeSnap);
     }
 
-    // 8. Physical Scale Ruler
+    // 9. Physical Scale Ruler
     if (this.isRulerVisible) {
       this.drawScaleRuler();
     }
+
+    // 10. Hover Tooltip
+    if (this.hoveredElement && this.mouseScreenPos) {
+      this.drawHoverTooltip(this.hoveredElement, this.mouseScreenPos);
+    }
+  }
+
+  private drawHoverHalo() {
+    if (!this.hoveredElement) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = this.theme.hoverHalo;
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (this.hoveredElement.type === "point") {
+      const p = this.toScreen(this.hoveredElement.point);
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, 12, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.hoveredElement.type === "line") {
+      const p1 = this.toScreen(this.hoveredElement.start);
+      const p2 = this.toScreen(this.hoveredElement.end);
+      ctx.beginPath();
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+      ctx.stroke();
+    } else if (this.hoveredElement.type === "polyline" || this.hoveredElement.type === "polygon") {
+      if (this.hoveredElement.points.length > 1) {
+        const p0 = this.toScreen(this.hoveredElement.points[0]);
+        ctx.beginPath();
+        ctx.moveTo(p0.sx, p0.sy);
+        for (let i = 1; i < this.hoveredElement.points.length; i++) {
+          const pi = this.toScreen(this.hoveredElement.points[i]);
+          ctx.lineTo(pi.sx, pi.sy);
+        }
+        if (this.hoveredElement.type === "polygon" || this.hoveredElement.isClosed) ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawHoverTooltip(element: GeometryElement, mousePos: Point2D) {
+    CADTooltipRenderer.render(this.ctx, this.width, this.height, {
+      anchorX: mousePos.x,
+      anchorY: mousePos.y,
+      headerTitle: `${element.type.toUpperCase()} ELEMENT`,
+      headerColor: this.theme.selectionStroke,
+      detailLines: [
+        `ID: ${element.id}`,
+        `Layer: ${element.layerId}`,
+      ],
+      footerTip: "Click to select, drag to translate (in move mode).",
+    });
   }
 
   private drawAxes() {
@@ -355,7 +429,7 @@ export class GrimoirePlotter2D {
 
     ctx.save();
     ctx.lineWidth = 1.0;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+    ctx.strokeStyle = this.theme.axes;
 
     ctx.beginPath();
     ctx.moveTo(origin.sx, 0);
@@ -364,15 +438,15 @@ export class GrimoirePlotter2D {
     ctx.lineTo(this.width, origin.sy);
     ctx.stroke();
 
-    ctx.strokeStyle = "#38bdf8";
-    ctx.fillStyle = "rgba(56, 189, 248, 0.2)";
+    ctx.strokeStyle = this.theme.selectionStroke;
+    ctx.fillStyle = this.theme.selectionFill;
     ctx.beginPath();
     ctx.arc(origin.sx, origin.sy, 4, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.font = "9px ui-monospace, 'Fira Code', Menlo, monospace";
-    ctx.fillStyle = "#38bdf8";
+    ctx.fillStyle = this.theme.selectionStroke;
     ctx.fillText("(0,0)", origin.sx + 6, origin.sy - 6);
     ctx.restore();
   }
@@ -405,7 +479,7 @@ export class GrimoirePlotter2D {
 
     ctx.save();
     ctx.lineWidth = 0.5;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+    ctx.strokeStyle = this.theme.gridMinor;
 
     ctx.beginPath();
     for (let x = startX; x <= endX; x += step) {
@@ -421,7 +495,7 @@ export class GrimoirePlotter2D {
     ctx.stroke();
 
     ctx.font = "9px ui-monospace, 'Fira Code', Menlo, monospace";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+    ctx.fillStyle = this.theme.textSecondary;
 
     for (let x = startX; x <= endX; x += step) {
       const sx = this.toScreen({ x, y: 0 }).sx;
@@ -451,7 +525,7 @@ export class GrimoirePlotter2D {
       ctx.beginPath();
       if (seg.motionType === "rapid") {
         if (!this.layerManager.isVisible("rapids")) continue;
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.4)";
+        ctx.strokeStyle = this.theme.rapidMove;
         ctx.lineWidth = 1.0;
         ctx.setLineDash([4, 4]);
         ctx.moveTo(s.sx, s.sy);
@@ -460,7 +534,7 @@ export class GrimoirePlotter2D {
         ctx.setLineDash([]);
       } else if (seg.motionType === "swivel_cw" || seg.motionType === "swivel_ccw") {
         if (!this.layerManager.isVisible("swivels")) continue;
-        ctx.strokeStyle = "#06b6d4";
+        ctx.strokeStyle = this.theme.swivelArc;
         ctx.lineWidth = 2.2;
         if (seg.center && seg.radius) {
           const c = this.toScreen(seg.center);
@@ -475,7 +549,7 @@ export class GrimoirePlotter2D {
         ctx.stroke();
       } else {
         if (!this.layerManager.isVisible("target_contours")) continue;
-        ctx.strokeStyle = "#22c55e";
+        ctx.strokeStyle = this.theme.targetCut;
         ctx.lineWidth = 2.2;
         ctx.moveTo(s.sx, s.sy);
         ctx.lineTo(e.sx, e.sy);
@@ -493,14 +567,14 @@ export class GrimoirePlotter2D {
       const isSelected = this.interactionManager.isSelected(el.id);
 
       ctx.save();
-      ctx.strokeStyle = isSelected ? "#38bdf8" : el.strokeColor || "#ffffff";
-      ctx.lineWidth = isSelected ? (el.lineWidth || 1.5) + 1.0 : el.lineWidth || 1.5;
+      ctx.strokeStyle = isSelected ? this.theme.selectionStroke : el.strokeColor || this.theme.textPrimary;
+      ctx.lineWidth = isSelected ? (el.lineWidth || 1.5) + 1.2 : el.lineWidth || 1.5;
       if (el.lineDash) ctx.setLineDash(el.lineDash);
 
       switch (el.type) {
         case "point": {
           const pt = this.toScreen(el.point);
-          ctx.fillStyle = el.fillColor || el.strokeColor || "#ffffff";
+          ctx.fillStyle = el.fillColor || el.strokeColor || this.theme.textPrimary;
           ctx.beginPath();
           ctx.arc(pt.sx, pt.sy, (el.radius || 3) * (isSelected ? 1.4 : 1), 0, Math.PI * 2);
           ctx.fill();
@@ -559,7 +633,7 @@ export class GrimoirePlotter2D {
     const pt = this.toScreen(snap.point);
 
     ctx.save();
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = this.theme.snapMarker;
     ctx.lineWidth = 1.8;
 
     if (snap.snapType === "vertex") {
@@ -602,7 +676,7 @@ export class GrimoirePlotter2D {
 
     ctx.save();
     ctx.lineWidth = 2.0;
-    ctx.strokeStyle = "#ffffff";
+    ctx.strokeStyle = this.theme.scaleRuler;
     ctx.beginPath();
     ctx.moveTo(startX, startY - 4);
     ctx.lineTo(startX, startY);
@@ -611,7 +685,7 @@ export class GrimoirePlotter2D {
     ctx.stroke();
 
     ctx.font = "bold 10px ui-monospace, 'Fira Code', Menlo, monospace";
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = this.theme.scaleRuler;
     ctx.fillText(`${rulerVal} ${this.unit}`, startX + 4, startY - 6);
     ctx.restore();
   }
