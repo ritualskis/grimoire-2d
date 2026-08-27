@@ -56,11 +56,6 @@ export class GrimoirePlotter2D {
   public interactionManager: InteractionManager;
   public playbackEngine: PlaybackEngine;
 
-  private isDragging = false;
-  private hasDragged = false;
-  private activeDragHit: GeometryElement | null = null;
-  private dragStartX = 0;
-  private dragStartY = 0;
   private currentSnap: SnapResult | null = null;
   private hoveredElement: GeometryElement | null = null;
   private mouseScreenPos: Point2D = { x: 0, y: 0 };
@@ -174,7 +169,7 @@ export class GrimoirePlotter2D {
     };
   }
 
-  public fitView(paddingPx = 50) {
+  public fitView(paddingPx = 40) {
     let bbox: BoundingBox2D;
 
     if (this.toolpathSegments.length > 0) {
@@ -194,9 +189,11 @@ export class GrimoirePlotter2D {
       bbox = { minX: 0, minY: 0, maxX: 100, maxY: 100, width: 100, height: 100 };
     }
 
-    const scaleX = (this.width - paddingPx * 2) / Math.max(1, bbox.width);
-    const scaleY = (this.height - paddingPx * 2) / Math.max(1, bbox.height);
-    this.scale = Math.max(0.05, Math.min(scaleX, scaleY, 100.0));
+    const availableW = Math.max(20, this.width - paddingPx * 2);
+    const availableH = Math.max(20, this.height - paddingPx * 2);
+    const scaleX = availableW / Math.max(1e-3, bbox.width);
+    const scaleY = availableH / Math.max(1e-3, bbox.height);
+    this.scale = Math.max(0.01, Math.min(scaleX, scaleY, 500));
 
     const midX = (bbox.minX + bbox.maxX) / 2;
     const midY = (bbox.minY + bbox.maxY) / 2;
@@ -207,14 +204,16 @@ export class GrimoirePlotter2D {
   }
 
   public zoomAt(screenX: number, screenY: number, factor: number) {
-    const minScale = 0.05;
+    const minScale = 0.005;
     const maxScale = 5000;
-    const targetScale = Math.max(minScale, Math.min(maxScale, this.scale * factor));
-    const actualFactor = targetScale / this.scale;
+    const oldScale = this.scale;
+    const newScale = Math.max(minScale, Math.min(maxScale, oldScale * factor));
+    if (Math.abs(newScale - oldScale) < 1e-6) return;
 
-    this.offsetX = screenX - (screenX - this.offsetX) * actualFactor;
-    this.offsetY = screenY + (this.offsetY - screenY) * actualFactor;
-    this.scale = targetScale;
+    const ratio = newScale / oldScale;
+    this.offsetX = screenX - (screenX - this.offsetX) * ratio;
+    this.offsetY = screenY - (screenY - this.offsetY) * ratio;
+    this.scale = newScale;
     this.render();
   }
 
@@ -330,6 +329,43 @@ export class GrimoirePlotter2D {
 
   private bindEvents() {
     const c = this.canvas;
+    let isPanning = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    c.addEventListener("pointerdown", (e) => {
+      isPanning = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      c.style.cursor = "grabbing";
+    });
+
+    c.addEventListener("pointermove", (e) => {
+      const rect = c.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      this.mouseWorldPos = this.toWorld(sx, sy);
+
+      if (isPanning && e.buttons !== 0) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        this.offsetX += dx;
+        this.offsetY += dy;
+        this.render();
+      }
+    });
+
+    const endPan = () => {
+      if (isPanning) {
+        isPanning = false;
+        c.style.cursor = "crosshair";
+      }
+    };
+
+    c.addEventListener("pointerup", endPan);
+    c.addEventListener("pointerleave", endPan);
 
     c.addEventListener(
       "wheel",
@@ -338,162 +374,11 @@ export class GrimoirePlotter2D {
         const rect = c.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
-
-        // Normalize deltaMode (0: pixels, 1: lines, 2: pages)
-        const rawDelta =
-          e.deltaMode === 1
-            ? e.deltaY * 16
-            : e.deltaMode === 2
-              ? e.deltaY * 400
-              : e.deltaY;
-
-        // Ignore tiny sub-pixel inertia jitter to prevent infinite zoom drift
-        if (Math.abs(rawDelta) < 0.2) return;
-
-        // Smooth exponential zoom clamped to prevent trackpad momentum runaway
-        const delta = Math.max(-50, Math.min(50, rawDelta));
-        const factor = Math.exp(-delta * 0.0015);
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
         this.zoomAt(sx, sy, factor);
       },
       { passive: false },
     );
-
-    c.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
-      try {
-        c.setPointerCapture(e.pointerId);
-      } catch {}
-
-      const rect = c.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-
-      this.isDragging = true;
-      this.hasDragged = false;
-      this.dragStartX = sx;
-      this.dragStartY = sy;
-
-      const worldPos = this.toWorld(sx, sy);
-      const hit = this.interactionManager.hitTest(
-        worldPos,
-        this.elements,
-        15 / this.scale,
-      );
-
-      this.activeDragHit = hit ? hit.element : null;
-      c.style.cursor = "grabbing";
-    });
-
-    const resetDrag = () => {
-      if (this.isDragging) {
-        this.isDragging = false;
-        c.style.cursor = "crosshair";
-        this.activeDragHit = null;
-        this.hasDragged = false;
-      }
-    };
-
-    c.addEventListener("pointercancel", resetDrag);
-    c.addEventListener("lostpointercapture", resetDrag);
-
-    window.addEventListener("pointermove", (e) => {
-      // SAFETY: If no mouse button is currently depressed, ensure dragging is cancelled
-      if (e.buttons === 0) {
-        resetDrag();
-      }
-
-      const rect = c.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-
-      this.mouseScreenPos = { x: sx, y: sy };
-      const worldPos = this.toWorld(sx, sy);
-      this.mouseWorldPos = worldPos;
-
-      if (this.isDragging && e.buttons !== 0) {
-        const dx = sx - this.dragStartX;
-        const dy = sy - this.dragStartY;
-
-        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-          this.hasDragged = true;
-        }
-
-        if (
-          this.interactionManager.mode === "move" &&
-          this.interactionManager.selectedElementIds.size > 0 &&
-          this.activeDragHit &&
-          this.interactionManager.isSelected(this.activeDragHit.id)
-        ) {
-          const worldDelta: Point2D = {
-            x: dx / this.scale,
-            y: -dy / this.scale,
-          };
-          this.elements = this.interactionManager.translateElements(this.elements, worldDelta);
-          this.emit("transform", { elements: this.elements });
-        } else {
-          // Pan viewport on drag
-          this.offsetX += dx;
-          this.offsetY += dy;
-        }
-
-        this.dragStartX = sx;
-        this.dragStartY = sy;
-        this.render();
-      } else {
-        // Hover inspection
-        const hit = this.interactionManager.hitTest(
-          worldPos,
-          this.elements,
-          12 / this.scale,
-        );
-        this.hoveredElement = hit ? hit.element : null;
-
-        // Snapping
-        const snap = this.interactionManager.findSnap(
-          worldPos,
-          this.elements,
-          15 / this.scale,
-        );
-        this.currentSnap = snap;
-
-        this.emit("hover", {
-          worldPos,
-          screenPos: { x: sx, y: sy },
-          hitElement: this.hoveredElement,
-          snap,
-        });
-
-        this.render();
-      }
-    });
-
-    window.addEventListener("pointerup", (e) => {
-      if (!this.isDragging) return;
-      this.isDragging = false;
-      c.style.cursor = "crosshair";
-
-      try {
-        c.releasePointerCapture(e.pointerId);
-      } catch {}
-
-      if (!this.hasDragged && e.button === 0) {
-        // Simple click without drag -> select or clear selection
-        if (this.activeDragHit && this.interactionManager.mode === "select") {
-          this.interactionManager.select(this.activeDragHit.id, e.shiftKey);
-          this.emit("selection", {
-            selectedIds: Array.from(this.interactionManager.selectedElementIds),
-            element: this.activeDragHit,
-          });
-        } else if (!this.activeDragHit && !e.shiftKey) {
-          this.interactionManager.clearSelection();
-          this.emit("selection", { selectedIds: [], element: null });
-        }
-      }
-
-      this.activeDragHit = null;
-      this.hasDragged = false;
-      this.render();
-    });
   }
 
   private drawHoverHalo(element: GeometryElement) {
