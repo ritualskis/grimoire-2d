@@ -53,48 +53,84 @@ export class ToolheadRenderer {
       ctx.globalAlpha = 0.45;
     }
 
-    // 1. Connecting Rigid Caster Bar
-    ctx.lineWidth = 3.0;
-    ctx.strokeStyle = config.spindleColor || "#fb923c";
+    const spindleColor = config.spindleColor || "#f59e0b";
+    const bladeColor = config.bladeColor || "#38bdf8";
+
+    // 1. Caster Offset Line (Spindle to Knife Contact)
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(245, 158, 11, 0.6)";
+    ctx.setLineDash([3, 2]);
     ctx.beginPath();
     ctx.moveTo(pSpindle.sx, pSpindle.sy);
     ctx.lineTo(pTip.sx, pTip.sy);
     ctx.stroke();
+    ctx.setLineDash([]);
 
-    // 2. Machine Spindle Center Circle with Crosshairs (+)
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = config.spindleColor || "#fb923c";
-    ctx.fillStyle = "rgba(251, 146, 60, 0.25)";
+    // 2. Machine Spindle Reticle (Precision Concentric Crosshair)
+    ctx.strokeStyle = spindleColor;
+    ctx.lineWidth = 1.2;
+    ctx.fillStyle = "rgba(245, 158, 11, 0.15)";
+
+    // Outer ring
     ctx.beginPath();
-    ctx.arc(pSpindle.sx, pSpindle.sy, 8, 0, Math.PI * 2);
+    ctx.arc(pSpindle.sx, pSpindle.sy, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
+    // Precision crosshair hairs
     ctx.beginPath();
-    ctx.moveTo(pSpindle.sx - 11, pSpindle.sy);
-    ctx.lineTo(pSpindle.sx + 11, pSpindle.sy);
-    ctx.moveTo(pSpindle.sx, pSpindle.sy - 11);
-    ctx.lineTo(pSpindle.sx, pSpindle.sy + 11);
+    ctx.moveTo(pSpindle.sx - 9, pSpindle.sy);
+    ctx.lineTo(pSpindle.sx - 2, pSpindle.sy);
+    ctx.moveTo(pSpindle.sx + 2, pSpindle.sy);
+    ctx.lineTo(pSpindle.sx + 9, pSpindle.sy);
+
+    ctx.moveTo(pSpindle.sx, pSpindle.sy - 9);
+    ctx.lineTo(pSpindle.sx, pSpindle.sy - 2);
+    ctx.moveTo(pSpindle.sx, pSpindle.sy + 2);
+    ctx.lineTo(pSpindle.sx, pSpindle.sy + 9);
     ctx.stroke();
 
-    // 3. Trailing Razor Blade Triangular Tip (▲)
+    // Center pivot point
+    ctx.fillStyle = spindleColor;
+    ctx.beginPath();
+    ctx.arc(pSpindle.sx, pSpindle.sy, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3. Trailing Drag Knife Blade Scalpel Silhouette
     const angle = -telemetry.headingAngleRad;
     ctx.save();
     ctx.translate(pTip.sx, pTip.sy);
     ctx.rotate(angle);
 
-    ctx.fillStyle = config.bladeColor || "#ef4444";
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 1.5;
+    // Blade Body
+    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.strokeStyle = bladeColor;
+    ctx.lineWidth = 1.2;
+
     ctx.beginPath();
-    ctx.moveTo(6, 0);
-    ctx.lineTo(-8, -5);
-    ctx.lineTo(-8, 5);
+    ctx.moveTo(0, 0); // Blade cutting contact tip
+    ctx.lineTo(-10, -4);
+    ctx.lineTo(-12, 0);
+    ctx.lineTo(-10, 4);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.restore();
 
+    // Beveled Cutting Edge
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-7, 0);
+    ctx.stroke();
+
+    // Blade Tip Contact Point Glow
+    ctx.fillStyle = telemetry.isSwiveling ? "#00e5ff" : "#ef4444";
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
     ctx.restore();
   }
 
@@ -118,16 +154,20 @@ export class ToolheadRenderer {
 
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = config.color || "#38bdf8";
-    ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+    ctx.fillStyle = "rgba(56, 189, 248, 0.15)";
+
     ctx.beginPath();
     ctx.arc(pCenter.sx, pCenter.sy, rPx, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#ffffff";
+    // Center Crosshair
     ctx.beginPath();
-    ctx.arc(pCenter.sx, pCenter.sy, 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(pCenter.sx - 5, pCenter.sy);
+    ctx.lineTo(pCenter.sx + 5, pCenter.sy);
+    ctx.moveTo(pCenter.sx, pCenter.sy - 5);
+    ctx.lineTo(pCenter.sx, pCenter.sy + 5);
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -137,31 +177,26 @@ export class ToolheadRenderer {
     config: LaserToolheadConfig,
     telemetry: LiveMotionTelemetry,
     toScreen: (p: Point2D) => { sx: number; sy: number },
-    _scale: number,
+    scale: number,
   ) {
     const pCenter = toScreen({
       x: telemetry.spindlePosition.x,
       y: telemetry.spindlePosition.y,
     });
+    const beamPx = Math.max(2, (config.spotSize / 2) * scale);
 
     ctx.save();
-    if (!telemetry.isCutting) {
-      ctx.globalAlpha = 0.3;
-    }
-
-    const color = config.color || "#ec4899";
-    ctx.fillStyle = color;
+    ctx.fillStyle = config.color || "#f43f5e";
     ctx.beginPath();
-    ctx.arc(pCenter.sx, pCenter.sy, 3.5, 0, Math.PI * 2);
+    ctx.arc(pCenter.sx, pCenter.sy, beamPx, 0, Math.PI * 2);
     ctx.fill();
 
-    if (telemetry.isCutting) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(pCenter.sx, pCenter.sy, 10, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    // Pulse Ring
+    ctx.strokeStyle = "rgba(244, 63, 94, 0.5)";
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.arc(pCenter.sx, pCenter.sy, beamPx + 4, 0, Math.PI * 2);
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -171,17 +206,18 @@ export class ToolheadRenderer {
     config: PenToolheadConfig,
     telemetry: LiveMotionTelemetry,
     toScreen: (p: Point2D) => { sx: number; sy: number },
-    _scale: number,
+    scale: number,
   ) {
     const pCenter = toScreen({
       x: telemetry.spindlePosition.x,
       y: telemetry.spindlePosition.y,
     });
+    const rPx = Math.max(2, (config.tipWidth / 2) * scale);
 
     ctx.save();
-    ctx.fillStyle = config.color || "#a855f7";
+    ctx.fillStyle = config.color || "#10b981";
     ctx.beginPath();
-    ctx.arc(pCenter.sx, pCenter.sy, 4, 0, Math.PI * 2);
+    ctx.arc(pCenter.sx, pCenter.sy, rPx, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }

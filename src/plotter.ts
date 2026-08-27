@@ -1,80 +1,82 @@
-import {
-  type BoundingBox2D,
-  type GeometryElement,
-  type Point2D,
-  type SnapResult,
-  type ToolheadConfig,
-  type ToolpathSegment,
-  type Unit,
-} from "./types";
-import { GeomMath, Vec2 } from "./math";
-import { LayerManager } from "./layers";
-import { InteractionManager } from "./interaction";
-import { PlaybackEngine } from "./playback";
-import { ToolheadRenderer } from "./toolheads";
 import { CADTooltipRenderer } from "./tooltip";
+import { GeomMath } from "./math";
+import { InteractionManager } from "./interaction";
+import { LayerManager } from "./layers";
+import { PlaybackEngine } from "./playback";
 import { DARK_CAD_THEME, type PlotterTheme } from "./theme";
+import { ToolheadRenderer } from "./toolheads";
+import type {
+  BoundingBox2D,
+  GeometryElement,
+  PlotterInteractionMode,
+  Point2D,
+  SnapResult,
+  ToolheadConfig,
+  ToolpathSegment,
+  Unit,
+} from "./types";
 
 export interface PlotterOptions {
-  unit?: Unit;
   theme?: PlotterTheme;
-  gridEnabled?: boolean;
-  axesEnabled?: boolean;
-  rulerEnabled?: boolean;
+  unit?: Unit;
   toolhead?: ToolheadConfig;
+  showGrid?: boolean;
+  showAxes?: boolean;
+  showScaleRuler?: boolean;
 }
 
-export type PlotterEventListener<T = any> = (data: T) => void;
+export type PlotterEventListener = (payload: any) => void;
 
 export class GrimoirePlotter2D {
   public canvas: HTMLCanvasElement;
   public ctx: CanvasRenderingContext2D;
 
-  public unit: Unit = "mm";
-  public scale = 4.0;
-  public offsetX = 100;
-  public offsetY = 100;
   public width = 800;
   public height = 600;
 
-  public theme: PlotterTheme = DARK_CAD_THEME;
-  public layerManager: LayerManager;
-  public interactionManager: InteractionManager;
-  public playbackEngine: PlaybackEngine;
+  public offsetX = 400;
+  public offsetY = 300;
+  public scale = 1.0;
 
-  public elements: GeometryElement[] = [];
-  public toolpathSegments: ToolpathSegment[] = [];
+  public theme: PlotterTheme = DARK_CAD_THEME;
+  public unit: Unit = "mm";
   public toolheadConfig: ToolheadConfig;
 
   public isGridVisible = true;
   public isAxesVisible = true;
-  public isRulerVisible = true;
+  public isScaleRulerVisible = true;
 
-  public mouseWorldPos: Point2D | null = null;
-  public mouseScreenPos: Point2D | null = null;
-  public activeSnap: SnapResult | null = null;
-  public hoveredElement: GeometryElement | null = null;
+  public elements: GeometryElement[] = [];
+  public toolpathSegments: ToolpathSegment[] = [];
+  public mouseWorldPos: Point2D = { x: 0, y: 0 };
 
-  private isDraggingViewport = false;
-  private isDraggingElements = false;
-  private dragStartScreen: Point2D = { x: 0, y: 0 };
-  private dragStartWorld: Point2D = { x: 0, y: 0 };
+  public layerManager: LayerManager;
+  public interactionManager: InteractionManager;
+  public playbackEngine: PlaybackEngine;
 
-  private eventListeners: Map<string, Set<PlotterEventListener>> = new Map();
+  private isDragging = false;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private currentSnap: SnapResult | null = null;
+  private hoveredElement: GeometryElement | null = null;
+  private mouseScreenPos: Point2D = { x: 0, y: 0 };
 
-  constructor(canvas: HTMLCanvasElement, options: PlotterOptions = {}) {
+  private eventListeners: Map<string, PlotterEventListener[]> = new Map();
+
+  constructor(canvas: HTMLCanvasElement, options?: PlotterOptions) {
     this.canvas = canvas;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Could not acquire Canvas 2D context");
+    if (!ctx) throw new Error("Unable to obtain 2D rendering context.");
     this.ctx = ctx;
 
-    this.unit = options.unit || "mm";
-    this.theme = options.theme || DARK_CAD_THEME;
-    this.isGridVisible = options.gridEnabled !== undefined ? options.gridEnabled : true;
-    this.isAxesVisible = options.axesEnabled !== undefined ? options.axesEnabled : true;
-    this.isRulerVisible = options.rulerEnabled !== undefined ? options.rulerEnabled : true;
+    if (options?.theme) this.theme = options.theme;
+    if (options?.unit) this.unit = options.unit;
+    if (options?.showGrid !== undefined) this.isGridVisible = options.showGrid;
+    if (options?.showAxes !== undefined) this.isAxesVisible = options.showAxes;
+    if (options?.showScaleRuler !== undefined)
+      this.isScaleRulerVisible = options.showScaleRuler;
 
-    this.toolheadConfig = options.toolhead || {
+    this.toolheadConfig = options?.toolhead ?? {
       type: "dragknife",
       bladeOffset: 1.588,
       toleranceAngleDeg: 20,
@@ -89,10 +91,20 @@ export class GrimoirePlotter2D {
   }
 
   public resize(width: number, height: number) {
-    const dpr = window.devicePixelRatio || 1;
+    if (width <= 0 || height <= 0) return;
+    const oldWidth = this.width;
+    const oldHeight = this.height;
+
+    // Shift offset so the world point at current center stays invariant without zooming/rescaling
+    if (oldWidth > 0 && oldHeight > 0) {
+      this.offsetX += (width - oldWidth) / 2;
+      this.offsetY += (height - oldHeight) / 2;
+    }
+
     this.width = width;
     this.height = height;
 
+    const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
     this.ctx.resetTransform();
@@ -153,8 +165,8 @@ export class GrimoirePlotter2D {
       bbox = { minX: 0, minY: 0, maxX: 100, maxY: 100, width: 100, height: 100 };
     }
 
-    const scaleX = (this.width - paddingPx * 2) / bbox.width;
-    const scaleY = (this.height - paddingPx * 2) / bbox.height;
+    const scaleX = (this.width - paddingPx * 2) / Math.max(1, bbox.width);
+    const scaleY = (this.height - paddingPx * 2) / Math.max(1, bbox.height);
     this.scale = Math.max(0.05, Math.min(scaleX, scaleY, 500.0));
 
     const midX = (bbox.minX + bbox.maxX) / 2;
@@ -198,216 +210,235 @@ export class GrimoirePlotter2D {
 
   public on(event: string, listener: PlotterEventListener) {
     if (!this.eventListeners.has(event)) {
-      this.eventListeners.set(event, new Set());
+      this.eventListeners.set(event, []);
     }
-    this.eventListeners.get(event)?.add(listener);
+    const listeners = this.eventListeners.get(event);
+    if (listeners) {
+      listeners.push(listener);
+    }
   }
 
   public off(event: string, listener: PlotterEventListener) {
-    this.eventListeners.get(event)?.delete(listener);
-  }
-
-  private emit(event: string, data: any) {
-    const listeners = this.eventListeners.get(event);
-    if (listeners) {
-      for (const fn of listeners) fn(data);
+    const list = this.eventListeners.get(event);
+    if (list) {
+      this.eventListeners.set(
+        event,
+        list.filter((l) => l !== listener),
+      );
     }
   }
 
-  private bindEvents() {
-    this.canvas.addEventListener("mousedown", (e) => this.handleMouseDown(e));
-    window.addEventListener("mousemove", (e) => this.handleMouseMove(e));
-    window.addEventListener("mouseup", (e) => this.handleMouseUp(e));
-    this.canvas.addEventListener("wheel", (e) => this.handleWheel(e), { passive: false });
+  private emit(event: string, payload: any) {
+    const list = this.eventListeners.get(event);
+    if (list) {
+      for (const fn of list) fn(payload);
+    }
   }
 
-  private handleMouseDown(e: MouseEvent) {
-    const rect = this.canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const world = this.toWorld(sx, sy);
-
-    if (e.button === 0) {
-      if (
-        this.interactionManager.mode === "move" &&
-        this.interactionManager.selectedElementIds.size > 0
-      ) {
-        this.isDraggingElements = true;
-        this.dragStartWorld = world;
-        this.dragStartScreen = { x: sx, y: sy };
-      } else {
-        const hit = this.interactionManager.hitTest(world, this.elements, 14 / this.scale);
-        if (hit) {
-          this.interactionManager.select(hit.element.id, e.shiftKey);
-          this.emit("select", { element: hit.element, multiSelect: e.shiftKey });
-          this.isDraggingElements = true;
-          this.dragStartWorld = world;
-        } else if (!e.shiftKey) {
-          this.interactionManager.clearSelection();
-          this.emit("select", null);
-          this.isDraggingViewport = true;
-          this.dragStartScreen = { x: sx - this.offsetX, y: sy - this.offsetY };
-        }
-      }
-    } else if (e.button === 1 || e.button === 2) {
-      this.isDraggingViewport = true;
-      this.dragStartScreen = { x: sx - this.offsetX, y: sy - this.offsetY };
-    }
+  public setInteractionMode(mode: PlotterInteractionMode) {
+    this.interactionManager.mode = mode;
     this.render();
-  }
-
-  private handleMouseMove(e: MouseEvent) {
-    const rect = this.canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const world = this.toWorld(sx, sy);
-    this.mouseWorldPos = world;
-    this.mouseScreenPos = { x: sx, y: sy };
-
-    if (this.isDraggingViewport) {
-      this.offsetX = sx - this.dragStartScreen.x;
-      this.offsetY = sy - this.dragStartScreen.y;
-      this.render();
-      return;
-    }
-
-    if (this.isDraggingElements && this.interactionManager.selectedElementIds.size > 0) {
-      const delta = Vec2.sub(world, this.dragStartWorld);
-      this.elements = this.interactionManager.translateElements(this.elements, delta);
-      this.dragStartWorld = world;
-      this.emit("transform", { delta, elements: this.elements });
-      this.render();
-      return;
-    }
-
-    // Hover hit test
-    const hit = this.interactionManager.hitTest(world, this.elements, 14 / this.scale);
-    this.hoveredElement = hit ? hit.element : null;
-
-    // Snapping detection
-    const snap = this.interactionManager.findSnap(
-      world,
-      this.elements,
-      this.interactionManager.snapRadiusPx / this.scale,
-    );
-    this.activeSnap = snap;
-
-    this.emit("hover", { screenPos: { x: sx, y: sy }, worldPos: world, snap, hovered: this.hoveredElement });
-    this.render();
-  }
-
-  private handleMouseUp(_e: MouseEvent) {
-    this.isDraggingViewport = false;
-    this.isDraggingElements = false;
-  }
-
-  private handleWheel(e: WheelEvent) {
-    e.preventDefault();
-    const rect = this.canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    const zoomFactor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    this.zoomAt(sx, sy, zoomFactor);
   }
 
   public render() {
     const ctx = this.ctx;
-    const w = this.width;
-    const h = this.height;
+    ctx.clearRect(0, 0, this.width, this.height);
 
-    ctx.clearRect(0, 0, w, h);
-
-    // 1. Background
+    // 1. Viewport Canvas Background
     ctx.fillStyle = this.theme.background;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, this.width, this.height);
 
-    // 2. Grid Layer
-    if (this.isGridVisible && this.layerManager.isVisible("grid")) {
+    // 2. Engineering Grid
+    if (this.isGridVisible) {
       this.drawGrid();
     }
 
-    // 3. Coordinate Origin Axes
+    // 3. Coordinate Axes
     if (this.isAxesVisible) {
       this.drawAxes();
     }
 
-    // 4. Toolpath Segments (Rapids, Feeds, Arcs, Swivels)
-    this.drawToolpath();
-
-    // 5. Geometry Elements
+    // 4. Geometry Elements
     this.drawGeometryElements();
 
-    // 6. Hover Halo & Selection Highlight
-    this.drawHoverHalo();
+    // 5. Toolpath Motion Lines (Cut, Spindle, Swivels, Rapids)
+    this.drawToolpath();
 
-    // 7. Active Toolhead Cutter
-    if (this.layerManager.isVisible("toolhead")) {
-      const telemetry = this.playbackEngine.getTelemetryAt(
-        this.playbackEngine.progress,
-        this.toolheadConfig,
-      );
-      ToolheadRenderer.render(
-        ctx,
-        this.toolheadConfig,
-        telemetry,
-        (p) => this.toScreen(p),
-        this.scale,
-      );
+    // 6. Interactive Hover Halos & Snap Markers
+    if (this.hoveredElement) {
+      this.drawHoverHalo(this.hoveredElement);
+    }
+    if (this.currentSnap) {
+      this.drawSnapMarker(this.currentSnap);
     }
 
-    // 8. Snap Indicator
-    if (this.activeSnap) {
-      this.drawSnapMarker(this.activeSnap);
-    }
+    // 7. Active Simulation Toolhead
+    const liveTelemetry = this.playbackEngine.getTelemetryAt(
+      this.playbackEngine.progress,
+      this.toolheadConfig,
+    );
+    ToolheadRenderer.render(
+      ctx,
+      this.toolheadConfig,
+      liveTelemetry,
+      (p) => this.toScreen(p),
+      this.scale,
+    );
 
-    // 9. Physical Scale Ruler
-    if (this.isRulerVisible) {
+    // 8. Scale Reference Ruler
+    if (this.isScaleRulerVisible) {
       this.drawScaleRuler();
     }
 
-    // 10. Hover Tooltip
-    if (this.hoveredElement && this.mouseScreenPos) {
+    // 9. CAD Telemetry Tooltip Popover
+    if (this.hoveredElement) {
       this.drawHoverTooltip(this.hoveredElement, this.mouseScreenPos);
     }
   }
 
-  private drawHoverHalo() {
-    if (!this.hoveredElement) return;
+  private bindEvents() {
+    const c = this.canvas;
+
+    c.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = c.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      this.zoomAt(sx, sy, factor);
+    });
+
+    c.addEventListener("pointerdown", (e) => {
+      const rect = c.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      this.isDragging = true;
+      this.dragStartX = sx;
+      this.dragStartY = sy;
+
+      const worldPos = this.toWorld(sx, sy);
+      const hit = this.interactionManager.hitTest(
+        worldPos,
+        this.elements,
+        15 / this.scale,
+      );
+
+      if (e.button === 0) {
+        // Left click
+        if (hit && this.interactionManager.mode === "select") {
+          this.interactionManager.select(hit.element.id, e.shiftKey);
+          this.emit("selection", {
+            selectedIds: Array.from(this.interactionManager.selectedElementIds),
+          });
+        } else if (!hit && !e.shiftKey) {
+          this.interactionManager.clearSelection();
+          this.emit("selection", { selectedIds: [] });
+        }
+      }
+
+      this.render();
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      const rect = c.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      this.mouseScreenPos = { x: sx, y: sy };
+      const worldPos = this.toWorld(sx, sy);
+      this.mouseWorldPos = worldPos;
+
+      if (this.isDragging) {
+        const dx = sx - this.dragStartX;
+        const dy = sy - this.dragStartY;
+
+        if (e.buttons === 4 || e.buttons === 2 || this.interactionManager.mode === "pan") {
+          // Middle click / Right click or Pan Mode
+          this.offsetX += dx;
+          this.offsetY += dy;
+        } else if (this.interactionManager.mode === "move" && this.interactionManager.selectedElementIds.size > 0) {
+          const worldDelta: Point2D = {
+            x: dx / this.scale,
+            y: -dy / this.scale,
+          };
+          this.elements = this.interactionManager.translateElements(this.elements, worldDelta);
+        }
+
+        this.dragStartX = sx;
+        this.dragStartY = sy;
+        this.render();
+      } else {
+        // Hover inspection
+        const hit = this.interactionManager.hitTest(
+          worldPos,
+          this.elements,
+          12 / this.scale,
+        );
+        this.hoveredElement = hit ? hit.element : null;
+
+        // Snapping
+        const snap = this.interactionManager.findSnap(
+          worldPos,
+          this.elements,
+          15 / this.scale,
+        );
+        this.currentSnap = snap;
+
+        this.emit("hover", {
+          worldPos,
+          screenPos: { x: sx, y: sy },
+          hitElement: this.hoveredElement,
+          snap,
+        });
+
+        this.render();
+      }
+    });
+
+    window.addEventListener("pointerup", () => {
+      this.isDragging = false;
+      this.render();
+    });
+  }
+
+  private drawHoverHalo(element: GeometryElement) {
     const ctx = this.ctx;
     ctx.save();
     ctx.strokeStyle = this.theme.hoverHalo;
-    ctx.lineWidth = 6;
+    ctx.fillStyle = this.theme.selectionFill;
+    ctx.lineWidth = 5;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    if (this.hoveredElement.type === "point") {
-      const p = this.toScreen(this.hoveredElement.point);
+    if (element.type === "point") {
+      const p = this.toScreen(element.point);
       ctx.beginPath();
-      ctx.arc(p.sx, p.sy, 12, 0, Math.PI * 2);
+      ctx.arc(p.sx, p.sy, 10, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
-    } else if (this.hoveredElement.type === "line") {
-      const p1 = this.toScreen(this.hoveredElement.start);
-      const p2 = this.toScreen(this.hoveredElement.end);
+    } else if (element.type === "line") {
+      const p1 = this.toScreen(element.start);
+      const p2 = this.toScreen(element.end);
       ctx.beginPath();
       ctx.moveTo(p1.sx, p1.sy);
       ctx.lineTo(p2.sx, p2.sy);
       ctx.stroke();
-    } else if (this.hoveredElement.type === "polyline" || this.hoveredElement.type === "polygon") {
-      if (this.hoveredElement.points.length > 1) {
-        const firstPt = this.hoveredElement.points[0];
+    } else if (element.type === "polyline" || element.type === "polygon") {
+      if (element.points.length > 1) {
+        const firstPt = element.points[0];
         if (firstPt) {
           const p0 = this.toScreen(firstPt);
           ctx.beginPath();
           ctx.moveTo(p0.sx, p0.sy);
-          for (let i = 1; i < this.hoveredElement.points.length; i++) {
-            const pt = this.hoveredElement.points[i];
+          for (let i = 1; i < element.points.length; i++) {
+            const pt = element.points[i];
             if (pt) {
               const pi = this.toScreen(pt);
               ctx.lineTo(pi.sx, pi.sy);
             }
           }
-          if (this.hoveredElement.type === "polygon" || this.hoveredElement.isClosed) ctx.closePath();
+          if (element.type === "polygon" || element.isClosed) ctx.closePath();
           ctx.stroke();
         }
       }
@@ -434,8 +465,9 @@ export class GrimoirePlotter2D {
     const origin = this.toScreen({ x: 0, y: 0 });
 
     ctx.save();
+    // Hairline major origin crosshair lines
     ctx.lineWidth = 1.0;
-    ctx.strokeStyle = this.theme.axes;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
 
     ctx.beginPath();
     ctx.moveTo(origin.sx, 0);
@@ -444,16 +476,30 @@ export class GrimoirePlotter2D {
     ctx.lineTo(this.width, origin.sy);
     ctx.stroke();
 
-    ctx.strokeStyle = this.theme.selectionStroke;
-    ctx.fillStyle = this.theme.selectionFill;
+    // Precision Dual-Axis Origin Indicator (X = Red, Y = Green)
+    const armLen = 22;
+
+    // X Axis Vector
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = "#f43f5e";
     ctx.beginPath();
-    ctx.arc(origin.sx, origin.sy, 4, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(origin.sx, origin.sy);
+    ctx.lineTo(origin.sx + armLen, origin.sy);
     ctx.stroke();
 
-    ctx.font = "9px ui-monospace, 'Fira Code', Menlo, monospace";
-    ctx.fillStyle = this.theme.selectionStroke;
-    ctx.fillText("(0,0)", origin.sx + 6, origin.sy - 6);
+    // Y Axis Vector
+    ctx.strokeStyle = "#10b981";
+    ctx.beginPath();
+    ctx.moveTo(origin.sx, origin.sy);
+    ctx.lineTo(origin.sx, origin.sy - armLen);
+    ctx.stroke();
+
+    // Origin Pivot Ring
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(origin.sx, origin.sy, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
   }
 
@@ -465,7 +511,7 @@ export class GrimoirePlotter2D {
       ? [0.1, 0.5, 1, 5, 10, 20, 50, 100, 250, 500]
       : [0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0];
 
-    const minPixelSpacing = 65;
+    const minPixelSpacing = 70;
     let step: number = candidateSteps[candidateSteps.length - 1] ?? 10;
     for (const c of candidateSteps) {
       if (c * this.scale >= minPixelSpacing) {
@@ -500,19 +546,20 @@ export class GrimoirePlotter2D {
     }
     ctx.stroke();
 
-    ctx.font = "9px ui-monospace, 'Fira Code', Menlo, monospace";
-    ctx.fillStyle = this.theme.textSecondary;
+    // Grid Coordinates along margins
+    ctx.font = "10px ui-monospace, 'SF Mono', Menlo, Monaco, monospace";
+    ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
 
     for (let x = startX; x <= endX; x += step) {
       const sx = this.toScreen({ x, y: 0 }).sx;
-      if (sx > 40 && sx < this.width - 40) {
-        ctx.fillText(x.toFixed(isMetric ? 0 : 2), sx + 2, this.height - 8);
+      if (sx > 50 && sx < this.width - 50) {
+        ctx.fillText(x.toFixed(isMetric ? 0 : 2), sx + 3, this.height - 8);
       }
     }
     for (let y = startY; y <= endY; y += step) {
       const sy = this.toScreen({ x: 0, y }).sy;
-      if (sy > 40 && sy < this.height - 40) {
-        ctx.fillText(y.toFixed(isMetric ? 0 : 2), 8, sy - 2);
+      if (sy > 30 && sy < this.height - 30) {
+        ctx.fillText(y.toFixed(isMetric ? 0 : 2), 10, sy - 3);
       }
     }
 
@@ -524,24 +571,29 @@ export class GrimoirePlotter2D {
     const ctx = this.ctx;
 
     ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
     for (const seg of this.toolpathSegments) {
+      const isVisible = this.layerManager.isVisible(seg.layerId || "spindle_path");
+      if (!isVisible) continue;
+
       const s = this.toScreen(seg.start);
       const e = this.toScreen(seg.end);
 
       ctx.beginPath();
       if (seg.motionType === "rapid") {
-        if (!this.layerManager.isVisible("rapids")) continue;
         ctx.strokeStyle = this.theme.rapidMove;
-        ctx.lineWidth = 1.0;
+        ctx.lineWidth = 1.2;
         ctx.setLineDash([4, 4]);
         ctx.moveTo(s.sx, s.sy);
         ctx.lineTo(e.sx, e.sy);
         ctx.stroke();
         ctx.setLineDash([]);
       } else if (seg.motionType === "swivel_cw" || seg.motionType === "swivel_ccw") {
-        if (!this.layerManager.isVisible("swivels")) continue;
         ctx.strokeStyle = this.theme.swivelArc;
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.4;
+
         if (seg.center && seg.radius) {
           const c = this.toScreen(seg.center);
           const rPx = seg.radius * this.scale;
@@ -553,10 +605,17 @@ export class GrimoirePlotter2D {
           ctx.lineTo(e.sx, e.sy);
         }
         ctx.stroke();
+
+        // Swivel arc entry/exit key dots
+        ctx.fillStyle = this.theme.swivelArc;
+        ctx.beginPath();
+        ctx.arc(s.sx, s.sy, 2.2, 0, Math.PI * 2);
+        ctx.arc(e.sx, e.sy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        if (!this.layerManager.isVisible("target_contours")) continue;
-        ctx.strokeStyle = this.theme.targetCut;
-        ctx.lineWidth = 2.2;
+        const isTargetLayer = seg.layerId === "target_contours";
+        ctx.strokeStyle = isTargetLayer ? this.theme.targetCut : this.theme.spindlePath;
+        ctx.lineWidth = 2.0;
         ctx.moveTo(s.sx, s.sy);
         ctx.lineTo(e.sx, e.sy);
         ctx.stroke();
@@ -570,20 +629,29 @@ export class GrimoirePlotter2D {
 
     for (const el of this.elements) {
       if (el.visible === false) continue;
+      const isVisible = this.layerManager.isVisible(el.layerId);
+      if (!isVisible) continue;
+
       const isSelected = this.interactionManager.isSelected(el.id);
 
       ctx.save();
-      ctx.strokeStyle = isSelected ? this.theme.selectionStroke : el.strokeColor || this.theme.textPrimary;
-      ctx.lineWidth = isSelected ? (el.lineWidth || 1.5) + 1.2 : el.lineWidth || 1.5;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = isSelected
+        ? this.theme.selectionStroke
+        : el.strokeColor || (el.layerId === "target_contours" ? this.theme.targetCut : this.theme.textPrimary);
+      ctx.lineWidth = isSelected ? (el.lineWidth || 1.8) + 1.2 : el.lineWidth || 1.8;
       if (el.lineDash) ctx.setLineDash(el.lineDash);
 
       switch (el.type) {
         case "point": {
           const pt = this.toScreen(el.point);
-          ctx.fillStyle = el.fillColor || el.strokeColor || this.theme.textPrimary;
+          ctx.fillStyle = el.fillColor || el.strokeColor || this.theme.targetCut;
           ctx.beginPath();
-          ctx.arc(pt.sx, pt.sy, (el.radius || 3) * (isSelected ? 1.4 : 1), 0, Math.PI * 2);
+          ctx.arc(pt.sx, pt.sy, (el.radius || 2.5) * (isSelected ? 1.4 : 1), 0, Math.PI * 2);
           ctx.fill();
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.4)";
+          ctx.lineWidth = 1.0;
           ctx.stroke();
           break;
         }
@@ -658,7 +726,8 @@ export class GrimoirePlotter2D {
       ctx.stroke();
     } else if (snap.snapType === "grid" || snap.snapType === "origin") {
       ctx.beginPath();
-      ctx.arc(pt.sx, pt.sy, 5, 0, Math.PI * 2);
+      ctx.arc(pt.sx, pt.sy, 4, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.4)";
       ctx.fill();
       ctx.stroke();
     }
@@ -682,22 +751,37 @@ export class GrimoirePlotter2D {
       }
     }
     const rulerPx = rulerVal * this.scale;
-    const startX = 20;
-    const startY = this.height - 24;
+    const startX = 18;
+    const startY = this.height - 22;
 
     ctx.save();
-    ctx.lineWidth = 2.0;
-    ctx.strokeStyle = this.theme.scaleRuler;
+    // Frosted glass background pill
+    const pillW = rulerPx + 20;
+    const pillH = 22;
+    ctx.fillStyle = "rgba(11, 14, 20, 0.85)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
-    ctx.moveTo(startX, startY - 4);
-    ctx.lineTo(startX, startY);
-    ctx.lineTo(startX + rulerPx, startY);
-    ctx.lineTo(startX + rulerPx, startY - 4);
+    ctx.roundRect(startX - 8, startY - 14, pillW, pillH, 4);
+    ctx.fill();
     ctx.stroke();
 
-    ctx.font = "bold 10px ui-monospace, 'Fira Code', Menlo, monospace";
-    ctx.fillStyle = this.theme.scaleRuler;
-    ctx.fillText(`${rulerVal} ${this.unit}`, startX + 4, startY - 6);
+    // Precision Scale Bracket
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(startX, startY - 3);
+    ctx.lineTo(startX, startY);
+    ctx.lineTo(startX + rulerPx, startY);
+    ctx.lineTo(startX + rulerPx, startY - 3);
+    ctx.stroke();
+
+    // Scale Text
+    ctx.font = "10px ui-monospace, 'SF Mono', Menlo, Monaco, monospace";
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.fillText(`${rulerVal} ${this.unit}`, startX + rulerPx / 2, startY - 4);
+
     ctx.restore();
   }
 }

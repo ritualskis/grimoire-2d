@@ -30,7 +30,8 @@ export class DragKnifePlotterAdapter {
         layerId,
         points: c.vertices.map((v) => ({ x: v.x, y: v.y })),
         isClosed: c.is_closed,
-        lineWidth: 2.2,
+        lineWidth: 2.0,
+        strokeColor: "#10b981",
       });
 
       // Vertex nodes
@@ -43,6 +44,8 @@ export class DragKnifePlotterAdapter {
             layerId,
             point: { x: v.x, y: v.y },
             radius: 2.5,
+            fillColor: "#10b981",
+            strokeColor: "#064e3b",
           });
         }
       }
