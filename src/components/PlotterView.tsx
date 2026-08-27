@@ -38,8 +38,12 @@ export const PlotterView: Component<PlotterViewProps> = (props) => {
   const [snapEnabled, setSnapEnabled] = createSignal(true);
 
   const handleResize = () => {
-    if (!containerRef || !plotter) return;
-    plotter.resize(containerRef.clientWidth, containerRef.clientHeight);
+    if (!canvasRef || !plotter) return;
+    const w = canvasRef.clientWidth;
+    const h = canvasRef.clientHeight;
+    if (w > 0 && h > 0) {
+      plotter.resize(w, h);
+    }
   };
 
   onMount(() => {

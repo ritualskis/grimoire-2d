@@ -55,6 +55,8 @@ export class GrimoirePlotter2D {
   public playbackEngine: PlaybackEngine;
 
   private isDragging = false;
+  private hasDragged = false;
+  private activeDragHit: GeometryElement | null = null;
   private dragStartX = 0;
   private dragStartY = 0;
   private currentSnap: SnapResult | null = null;
@@ -317,10 +319,20 @@ export class GrimoirePlotter2D {
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
 
-        // Smooth exponential zoom proportional to scroll delta magnitude
-        // Normalized for high-DPI mice, trackpads, and standard notched wheels
-        const delta = Math.max(-100, Math.min(100, e.deltaY));
-        const factor = Math.exp(-delta * 0.0025);
+        // Normalize deltaMode (0: pixels, 1: lines, 2: pages)
+        const rawDelta =
+          e.deltaMode === 1
+            ? e.deltaY * 16
+            : e.deltaMode === 2
+              ? e.deltaY * 400
+              : e.deltaY;
+
+        // Ignore tiny sub-pixel inertia jitter to prevent infinite zoom drift
+        if (Math.abs(rawDelta) < 0.2) return;
+
+        // Smooth exponential zoom clamped to prevent trackpad momentum runaway
+        const delta = Math.max(-50, Math.min(50, rawDelta));
+        const factor = Math.exp(-delta * 0.0015);
         this.zoomAt(sx, sy, factor);
       },
       { passive: false },
@@ -332,6 +344,7 @@ export class GrimoirePlotter2D {
       const sy = e.clientY - rect.top;
 
       this.isDragging = true;
+      this.hasDragged = false;
       this.dragStartX = sx;
       this.dragStartY = sy;
 
@@ -342,20 +355,8 @@ export class GrimoirePlotter2D {
         15 / this.scale,
       );
 
-      if (e.button === 0) {
-        // Left click
-        if (hit && this.interactionManager.mode === "select") {
-          this.interactionManager.select(hit.element.id, e.shiftKey);
-          this.emit("selection", {
-            selectedIds: Array.from(this.interactionManager.selectedElementIds),
-          });
-        } else if (!hit && !e.shiftKey) {
-          this.interactionManager.clearSelection();
-          this.emit("selection", { selectedIds: [] });
-        }
-      }
-
-      this.render();
+      this.activeDragHit = hit ? hit.element : null;
+      c.style.cursor = "grabbing";
     });
 
     window.addEventListener("pointermove", (e) => {
@@ -371,16 +372,26 @@ export class GrimoirePlotter2D {
         const dx = sx - this.dragStartX;
         const dy = sy - this.dragStartY;
 
-        if (e.buttons === 4 || e.buttons === 2 || this.interactionManager.mode === "pan") {
-          // Middle click / Right click or Pan Mode
-          this.offsetX += dx;
-          this.offsetY += dy;
-        } else if (this.interactionManager.mode === "move" && this.interactionManager.selectedElementIds.size > 0) {
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+          this.hasDragged = true;
+        }
+
+        if (
+          this.interactionManager.mode === "move" &&
+          this.interactionManager.selectedElementIds.size > 0 &&
+          this.activeDragHit &&
+          this.interactionManager.isSelected(this.activeDragHit.id)
+        ) {
           const worldDelta: Point2D = {
             x: dx / this.scale,
             y: -dy / this.scale,
           };
           this.elements = this.interactionManager.translateElements(this.elements, worldDelta);
+          this.emit("transform", { elements: this.elements });
+        } else {
+          // Pan viewport on left click, middle click, right click, or pan mode drag
+          this.offsetX += dx;
+          this.offsetY += dy;
         }
 
         this.dragStartX = sx;
@@ -414,8 +425,27 @@ export class GrimoirePlotter2D {
       }
     });
 
-    window.addEventListener("pointerup", () => {
+    window.addEventListener("pointerup", (e) => {
+      if (!this.isDragging) return;
       this.isDragging = false;
+      c.style.cursor = "crosshair";
+
+      if (!this.hasDragged && e.button === 0) {
+        // Simple click without drag -> select or clear selection
+        if (this.activeDragHit && this.interactionManager.mode === "select") {
+          this.interactionManager.select(this.activeDragHit.id, e.shiftKey);
+          this.emit("selection", {
+            selectedIds: Array.from(this.interactionManager.selectedElementIds),
+            element: this.activeDragHit,
+          });
+        } else if (!this.activeDragHit && !e.shiftKey) {
+          this.interactionManager.clearSelection();
+          this.emit("selection", { selectedIds: [], element: null });
+        }
+      }
+
+      this.activeDragHit = null;
+      this.hasDragged = false;
       this.render();
     });
   }
