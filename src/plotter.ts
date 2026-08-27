@@ -92,21 +92,31 @@ export class GrimoirePlotter2D {
 
   public resize(width: number, height: number) {
     if (width <= 0 || height <= 0) return;
+    const roundedW = Math.round(width);
+    const roundedH = Math.round(height);
+
+    if (
+      Math.abs(this.width - roundedW) < 1 &&
+      Math.abs(this.height - roundedH) < 1
+    ) {
+      return;
+    }
+
     const oldWidth = this.width;
     const oldHeight = this.height;
 
     // Shift offset so the world point at current center stays invariant without zooming/rescaling
     if (oldWidth > 0 && oldHeight > 0) {
-      this.offsetX += (width - oldWidth) / 2;
-      this.offsetY += (height - oldHeight) / 2;
+      this.offsetX += (roundedW - oldWidth) / 2;
+      this.offsetY += (roundedH - oldHeight) / 2;
     }
 
-    this.width = width;
-    this.height = height;
+    this.width = roundedW;
+    this.height = roundedH;
 
     const dpr = window.devicePixelRatio || 1;
-    this.canvas.width = Math.round(width * dpr);
-    this.canvas.height = Math.round(height * dpr);
+    this.canvas.width = Math.round(roundedW * dpr);
+    this.canvas.height = Math.round(roundedH * dpr);
     this.ctx.resetTransform();
     this.ctx.scale(dpr, dpr);
     this.render();
@@ -299,14 +309,22 @@ export class GrimoirePlotter2D {
   private bindEvents() {
     const c = this.canvas;
 
-    c.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const rect = c.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.15 : 0.87;
-      this.zoomAt(sx, sy, factor);
-    });
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const rect = c.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+
+        // Smooth exponential zoom proportional to scroll delta magnitude
+        // Normalized for high-DPI mice, trackpads, and standard notched wheels
+        const delta = Math.max(-100, Math.min(100, e.deltaY));
+        const factor = Math.exp(-delta * 0.0025);
+        this.zoomAt(sx, sy, factor);
+      },
+      { passive: false },
+    );
 
     c.addEventListener("pointerdown", (e) => {
       const rect = c.getBoundingClientRect();
