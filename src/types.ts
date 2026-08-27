@@ -20,6 +20,31 @@ export interface BoundingBox2D {
   height: number;
 }
 
+export type SheetDatumPosition =
+  | "bottom-left"
+  | "top-left"
+  | "center"
+  | "bottom-right"
+  | "top-right";
+
+export type ZZeroPosition = "surface" | "bed";
+
+export interface SheetConfig {
+  width: number; // Width (X)
+  height: number; // Length (Y)
+  thickness: number; // Thickness (Z)
+  originX: number;
+  originY: number;
+  datumPosition: SheetDatumPosition;
+  zZero: ZZeroPosition;
+  clearanceGap: number;
+  plungeGap: number;
+  homeX: number;
+  homeY: number;
+  homeZ: number;
+  visible?: boolean;
+}
+
 export type ToolheadType = "dragknife" | "endmill" | "laser" | "pen";
 
 export interface DragKnifeToolheadConfig {

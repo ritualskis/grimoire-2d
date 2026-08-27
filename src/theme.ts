@@ -20,20 +20,41 @@ export interface PlotterTheme {
 }
 
 export const DARK_CAD_THEME: PlotterTheme = {
-  name: "Dark CAD (Default)",
-  background: "#0c0f17",
-  gridMajor: "rgba(255, 255, 255, 0.08)",
-  gridMinor: "rgba(255, 255, 255, 0.03)",
-  axes: "rgba(255, 255, 255, 0.15)",
+  name: "Vectric Spark Slate (Default)",
+  background: "#232733",
+  gridMajor: "rgba(255, 255, 255, 0.09)",
+  gridMinor: "rgba(255, 255, 255, 0.035)",
+  axes: "rgba(255, 255, 255, 0.18)",
   textPrimary: "#ffffff",
   textSecondary: "#94a3b8",
-  targetCut: "#22c55e", // Vibrant Green
-  spindlePath: "#f97316", // Safety Orange
-  swivelArc: "#06b6d4", // Cyan
-  rapidMove: "rgba(148, 163, 184, 0.4)",
+  targetCut: "#9333ea", // Vectric Spark Purple Vectors
+  spindlePath: "#f59e0b", // Amber Spindle Path
+  swivelArc: "#06b6d4", // Cyan Swivel Arcs
+  rapidMove: "rgba(148, 163, 184, 0.5)",
   selectionStroke: "#38bdf8",
   selectionFill: "rgba(56, 189, 248, 0.15)",
-  hoverHalo: "rgba(56, 189, 248, 0.4)",
+  hoverHalo: "rgba(147, 51, 234, 0.4)",
+  snapMarker: "#38bdf8",
+  scaleRuler: "#ffffff",
+  toolheadSpindle: "#fb923c",
+  toolheadBlade: "#ef4444",
+};
+
+export const VECTRIC_SPARK_THEME: PlotterTheme = {
+  name: "Vectric Spark",
+  background: "#232733",
+  gridMajor: "rgba(255, 255, 255, 0.09)",
+  gridMinor: "rgba(255, 255, 255, 0.035)",
+  axes: "rgba(255, 255, 255, 0.18)",
+  textPrimary: "#ffffff",
+  textSecondary: "#94a3b8",
+  targetCut: "#9333ea",
+  spindlePath: "#f59e0b",
+  swivelArc: "#06b6d4",
+  rapidMove: "rgba(148, 163, 184, 0.5)",
+  selectionStroke: "#38bdf8",
+  selectionFill: "rgba(56, 189, 248, 0.15)",
+  hoverHalo: "rgba(147, 51, 234, 0.4)",
   snapMarker: "#38bdf8",
   scaleRuler: "#ffffff",
   toolheadSpindle: "#fb923c",

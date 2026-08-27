@@ -10,6 +10,7 @@ import type {
   GeometryElement,
   PlotterInteractionMode,
   Point2D,
+  SheetConfig,
   SnapResult,
   ToolheadConfig,
   ToolpathSegment,
@@ -41,6 +42,7 @@ export class GrimoirePlotter2D {
   public theme: PlotterTheme = DARK_CAD_THEME;
   public unit: Unit = "mm";
   public toolheadConfig: ToolheadConfig;
+  public sheetConfig: SheetConfig | null = null;
 
   public isGridVisible = true;
   public isAxesVisible = true;
@@ -139,6 +141,12 @@ export class GrimoirePlotter2D {
     this.render();
   }
 
+  public setSheetConfig(config: SheetConfig | null, autoFit = false) {
+    this.sheetConfig = config;
+    if (autoFit) this.fitView();
+    else this.render();
+  }
+
   public loadGeometry(elements: GeometryElement[], autoFit = true) {
     this.elements = elements;
     if (autoFit) this.fitView();
@@ -175,6 +183,49 @@ export class GrimoirePlotter2D {
       bbox = GeomMath.computeBoundingBox(this.elements);
     } else {
       bbox = { minX: 0, minY: 0, maxX: 100, maxY: 100, width: 100, height: 100 };
+    }
+
+    if (this.sheetConfig && this.sheetConfig.visible !== false) {
+      let sMinX = 0;
+      let sMinY = 0;
+      let sMaxX = this.sheetConfig.width;
+      let sMaxY = this.sheetConfig.height;
+
+      if (this.sheetConfig.datumPosition === "center") {
+        sMinX = -this.sheetConfig.width / 2;
+        sMinY = -this.sheetConfig.height / 2;
+        sMaxX = this.sheetConfig.width / 2;
+        sMaxY = this.sheetConfig.height / 2;
+      } else if (this.sheetConfig.datumPosition === "top-left") {
+        sMinX = 0;
+        sMinY = -this.sheetConfig.height;
+        sMaxX = this.sheetConfig.width;
+        sMaxY = 0;
+      }
+
+      if (this.toolpathSegments.length > 0 || this.elements.length > 0) {
+        const combMinX = Math.min(bbox.minX, sMinX);
+        const combMinY = Math.min(bbox.minY, sMinY);
+        const combMaxX = Math.max(bbox.maxX, sMaxX);
+        const combMaxY = Math.max(bbox.maxY, sMaxY);
+        bbox = {
+          minX: combMinX,
+          minY: combMinY,
+          maxX: combMaxX,
+          maxY: combMaxY,
+          width: Math.max(1, combMaxX - combMinX),
+          height: Math.max(1, combMaxY - combMinY),
+        };
+      } else {
+        bbox = {
+          minX: sMinX,
+          minY: sMinY,
+          maxX: sMaxX,
+          maxY: sMaxY,
+          width: Math.max(1, this.sheetConfig.width),
+          height: Math.max(1, this.sheetConfig.height),
+        };
+      }
     }
 
     const scaleX = (this.width - paddingPx * 2) / Math.max(1, bbox.width);
@@ -260,7 +311,10 @@ export class GrimoirePlotter2D {
     ctx.fillStyle = this.theme.background;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // 2. Engineering Grid
+    // 2. Workpiece Material Stock Sheet (Vectric Spark Sheet Preview)
+    this.drawSheet();
+
+    // 3. Engineering Grid
     if (this.isGridVisible) {
       this.drawGrid();
     }
@@ -524,6 +578,125 @@ export class GrimoirePlotter2D {
       headerColor: color,
       detailLines: [desc],
     });
+  }
+
+  private drawSheet() {
+    if (!this.sheetConfig || this.sheetConfig.visible === false) return;
+    const ctx = this.ctx;
+    const cfg = this.sheetConfig;
+    const isMetric = this.unit === "mm";
+
+    let minX = 0;
+    let minY = 0;
+    let maxX = cfg.width;
+    let maxY = cfg.height;
+
+    if (cfg.datumPosition === "center") {
+      minX = -cfg.width / 2;
+      minY = -cfg.height / 2;
+      maxX = cfg.width / 2;
+      maxY = cfg.height / 2;
+    } else if (cfg.datumPosition === "top-left") {
+      minX = 0;
+      minY = -cfg.height;
+      maxX = cfg.width;
+      maxY = 0;
+    } else if (cfg.datumPosition === "bottom-right") {
+      minX = -cfg.width;
+      minY = 0;
+      maxX = 0;
+      maxY = cfg.height;
+    } else if (cfg.datumPosition === "top-right") {
+      minX = -cfg.width;
+      minY = -cfg.height;
+      maxX = 0;
+      maxY = 0;
+    }
+
+    const pTopLeft = this.toScreen({ x: minX, y: maxY });
+    const pBottomRight = this.toScreen({ x: maxX, y: minY });
+    const sheetW = pBottomRight.sx - pTopLeft.sx;
+    const sheetH = pBottomRight.sy - pTopLeft.sy;
+
+    ctx.save();
+
+    // 1. Drop shadow
+    ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 4;
+
+    // 2. White workpiece sheet fill
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(pTopLeft.sx, pTopLeft.sy, sheetW, sheetH);
+
+    // Reset shadow
+    ctx.shadowColor = "transparent";
+
+    // 3. Subtle sheet perimeter border
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.0;
+    ctx.strokeRect(pTopLeft.sx, pTopLeft.sy, sheetW, sheetH);
+
+    // 4. Calibrated Left & Top Margin Rulers with Ticks (Vectric Spark Style)
+    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.font = "10px ui-monospace, 'SF Mono', Menlo, monospace";
+
+    const tickStep = isMetric ? (cfg.height > 1000 ? 100 : 50) : (cfg.height > 50 ? 8 : 4);
+    const subTickStep = tickStep / 2;
+
+    // Vertical Y Ticks along left edge
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let y = minY; y <= maxY + 0.01; y += subTickStep) {
+      const sy = this.toScreen({ x: minX, y }).sy;
+      const isMajor = Math.abs(Math.round(y / tickStep) * tickStep - y) < 0.001;
+      const tickLen = isMajor ? 6 : 3;
+
+      ctx.beginPath();
+      ctx.moveTo(pTopLeft.sx - tickLen, sy);
+      ctx.lineTo(pTopLeft.sx, sy);
+      ctx.stroke();
+
+      if (isMajor) {
+        const valText = Math.round(y - minY).toString();
+        ctx.fillText(valText, pTopLeft.sx - 8, sy);
+      }
+    }
+
+    // Horizontal X Ticks along top edge
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    const xTickStep = isMetric ? (cfg.width > 500 ? 50 : 25) : (cfg.width > 20 ? 4 : 2);
+    const xSubTick = xTickStep / 2;
+    for (let x = minX; x <= maxX + 0.01; x += xSubTick) {
+      const sx = this.toScreen({ x, y: maxY }).sx;
+      const isMajor = Math.abs(Math.round(x / xTickStep) * xTickStep - x) < 0.001;
+      const tickLen = isMajor ? 6 : 3;
+
+      ctx.beginPath();
+      ctx.moveTo(sx, pTopLeft.sy - tickLen);
+      ctx.lineTo(sx, pTopLeft.sy);
+      ctx.stroke();
+
+      if (isMajor) {
+        const valText = Math.round(x - minX).toString();
+        ctx.fillText(valText, sx, pTopLeft.sy - 8);
+      }
+    }
+
+    // 5. Origin Datum Marker (Blue target dot)
+    const datumScreen = this.toScreen({ x: cfg.originX, y: cfg.originY });
+    ctx.beginPath();
+    ctx.arc(datumScreen.sx, datumScreen.sy, 6, 0, Math.PI * 2);
+    ctx.fillStyle = "#2563eb";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   private drawAxes() {
