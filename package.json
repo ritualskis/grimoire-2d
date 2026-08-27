@@ -1,0 +1,33 @@
+{
+  "name": "@grimoire/plotter-2d",
+  "version": "0.1.0",
+  "description": "High-performance 2D CAD canvas & CAM toolpath plotter library for Grimoire & Ritual Skis",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && tsc --emitDeclarationOnly",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:cargo": "cargo test --manifest-path crates/grimoire-2d/Cargo.toml",
+    "test:all": "npm run typecheck && npm run test && npm run test:cargo"
+  },
+  "dependencies": {
+    "solid-js": "^1.9.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vite-plugin-solid": "^2.11.0",
+    "vitest": "^2.1.8"
+  }
+}
