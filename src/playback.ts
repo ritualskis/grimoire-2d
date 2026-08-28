@@ -180,25 +180,38 @@ export class PlaybackEngine {
     const n0 = this.trajectoryNodes[idx] ?? this.trajectoryNodes[0]!;
     const n1 = this.trajectoryNodes[Math.min(idx + 1, this.trajectoryNodes.length - 1)] ?? n0;
     const segSpan = n1.cumDist - n0.cumDist;
-    const t = segSpan > 1e-7 ? (targetDist - n0.cumDist) / segSpan : 0;
+    const t = segSpan > 1e-7 ? Math.max(0, Math.min(1, (targetDist - n0.cumDist) / segSpan)) : 0;
 
     const spindleX = n0.pt.x + (n1.pt.x - n0.pt.x) * t;
     const spindleY = n0.pt.y + (n1.pt.y - n0.pt.y) * t;
     const spindleZ = n0.pt.z + (n1.pt.z - n0.pt.z) * t;
-    const heading = n1.headingRad;
+
+    // Smooth shortest-arc angular interpolation between nodes
+    let diff = n1.headingRad - n0.headingRad;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const heading = n0.headingRad + diff * t;
 
     let tipX = spindleX;
     let tipY = spindleY;
     let tipZ = spindleZ;
 
+    const activeSeg = this.segments[n0.segmentIndex] ?? this.segments[0];
+
     if (toolheadConfig && toolheadConfig.type === "dragknife") {
       const offset = toolheadConfig.bladeOffset;
-      tipX = spindleX - Math.cos(heading) * offset;
-      tipY = spindleY - Math.sin(heading) * offset;
+      if (n0.isSwivel && activeSeg && activeSeg.center) {
+        // Physical Drag Knife Corner Pivot: Blade tip is pinned at corner center while spindle swivels around it
+        tipX = activeSeg.center.x;
+        tipY = activeSeg.center.y;
+      } else {
+        // Trailing offset behind spindle
+        tipX = spindleX - Math.cos(heading) * offset;
+        tipY = spindleY - Math.sin(heading) * offset;
+      }
     }
 
     const timeElapsed = clampedProgress * this.totalEstimatedTimeSec;
-    const activeSeg = this.segments[n0.segmentIndex] ?? this.segments[0];
 
     return {
       progress: clampedProgress,
@@ -207,7 +220,7 @@ export class PlaybackEngine {
       spindlePosition: { x: spindleX, y: spindleY, z: spindleZ },
       cutterTipPosition: { x: tipX, y: tipY, z: tipZ },
       headingAngleRad: heading,
-      headingAngleDeg: Math.round((heading * 180) / Math.PI),
+      headingAngleDeg: Math.round((((heading * 180) / Math.PI) % 360 + 360) % 360),
       activeMotionType: activeSeg ? activeSeg.motionType : "linear",
       feedrate: n0.feedrate,
       isCutting: n0.isCut,
@@ -230,13 +243,15 @@ export class PlaybackEngine {
 
     const loop = (timestamp: number) => {
       if (!this.isPlaying) return;
-      const dtSec = (timestamp - this.lastTimestamp) / 1000;
+      const rawDt = (timestamp - this.lastTimestamp) / 1000;
+      const dtSec = Math.min(0.05, Math.max(0.001, rawDt)); // Clamp delta to avoid frame-drop jumps
       this.lastTimestamp = timestamp;
 
-      const nominalDurationSec = 10.0 / this.speedMultiplier;
+      // Smooth nominal cycle playback duration (scaled by speed multiplier)
+      const nominalDurationSec = 12.0 / Math.max(0.1, this.speedMultiplier);
       let nextProgress = this.progress + dtSec / nominalDurationSec;
 
-      if (nextProgress > 1.0) {
+      if (nextProgress >= 1.0) {
         if (this.isLooping) {
           nextProgress = 0.0;
         } else {

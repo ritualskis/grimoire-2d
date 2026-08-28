@@ -186,6 +186,8 @@ export class GrimoirePlotter2D {
     }
 
     if (data.spindleContours) {
+      const remainingSwivels = data.swivelArcs ? [...data.swivelArcs] : [];
+
       for (let cIdx = 0; cIdx < data.spindleContours.length; cIdx++) {
         const c = data.spindleContours[cIdx];
         if (!c || c.vertices.length < 2) continue;
@@ -202,8 +204,28 @@ export class GrimoirePlotter2D {
               layerId: "spindle_path",
               isCut: true,
             });
+
+            // Check if a swivel arc starts at this vertex
+            const swIndex = remainingSwivels.findIndex(
+              (sw) => Math.hypot(sw.start.x - vEnd.x, sw.start.y - vEnd.y) < 0.1,
+            );
+            if (swIndex !== -1) {
+              const sw = remainingSwivels.splice(swIndex, 1)[0]!;
+              segments.push({
+                id: `swivel_${cIdx}_${i}`,
+                motionType: sw.direction === "CW" ? "swivel_cw" : "swivel_ccw",
+                start: { x: sw.start.x, y: sw.start.y, z: vEnd.z ?? 0 },
+                end: { x: sw.end.x, y: sw.end.y, z: vEnd.z ?? 0 },
+                center: sw.center,
+                radius: sw.radius,
+                turnAngleDeg: sw.angle_deg,
+                layerId: "swivels",
+                isCut: true,
+              });
+            }
           }
         }
+
         if (c.is_closed && c.vertices.length > 2) {
           const vLast = c.vertices[c.vertices.length - 1];
           const vFirst = c.vertices[0];
@@ -219,14 +241,13 @@ export class GrimoirePlotter2D {
           }
         }
       }
-    }
 
-    if (data.swivelArcs) {
-      for (let i = 0; i < data.swivelArcs.length; i++) {
-        const sw = data.swivelArcs[i];
+      // Any remaining swivel arcs
+      for (let i = 0; i < remainingSwivels.length; i++) {
+        const sw = remainingSwivels[i];
         if (sw) {
           segments.push({
-            id: `swivel_${i}`,
+            id: `swivel_rem_${i}`,
             motionType: sw.direction === "CW" ? "swivel_cw" : "swivel_ccw",
             start: { x: sw.start.x, y: sw.start.y, z: 0 },
             end: { x: sw.end.x, y: sw.end.y, z: 0 },
@@ -811,6 +832,40 @@ export class GrimoirePlotter2D {
         ctx.stroke();
       }
     }
+
+    // Active Cut Trail (Highlight traversed toolpath during simulation)
+    const prog = this.playbackEngine.progress;
+    if (this.playbackEngine.isPlaying || prog > 0) {
+      const liveNodes = this.playbackEngine.trajectoryNodes;
+      if (liveNodes.length > 1) {
+        const targetDist = prog * this.playbackEngine.totalDistance;
+        let lastNodeIdx = 0;
+        while (
+          lastNodeIdx < liveNodes.length - 1 &&
+          (liveNodes[lastNodeIdx + 1]?.cumDist ?? Infinity) <= targetDist
+        ) {
+          lastNodeIdx++;
+        }
+
+        if (lastNodeIdx > 0) {
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          const firstP = this.toScreen(liveNodes[0]!.pt);
+          ctx.moveTo(firstP.sx, firstP.sy);
+
+          for (let i = 1; i <= lastNodeIdx; i++) {
+            const node = liveNodes[i];
+            if (node) {
+              const sp = this.toScreen(node.pt);
+              ctx.lineTo(sp.sx, sp.sy);
+            }
+          }
+          ctx.stroke();
+        }
+      }
+    }
+
     ctx.restore();
   }
 

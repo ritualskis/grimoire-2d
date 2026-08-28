@@ -56,9 +56,40 @@ export class ToolheadRenderer {
     const spindleColor = config.spindleColor || "#f59e0b";
     const bladeColor = config.bladeColor || "#38bdf8";
 
+    // 0. Active Cutting or Swiveling Contact Glow
+    if (telemetry.isSwiveling) {
+      // Swivel Pivot Ring & Pulsing Spark
+      ctx.save();
+      ctx.strokeStyle = "#00e5ff";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(pTip.sx, pTip.sy, 8, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const grad = ctx.createRadialGradient(pTip.sx, pTip.sy, 1, pTip.sx, pTip.sy, 14);
+      grad.addColorStop(0, "rgba(0, 229, 255, 0.6)");
+      grad.addColorStop(1, "rgba(0, 229, 255, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(pTip.sx, pTip.sy, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (telemetry.isCutting) {
+      // Cutting Contact Point Glow
+      ctx.save();
+      const grad = ctx.createRadialGradient(pTip.sx, pTip.sy, 1, pTip.sx, pTip.sy, 10);
+      grad.addColorStop(0, "rgba(16, 185, 129, 0.5)");
+      grad.addColorStop(1, "rgba(16, 185, 129, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(pTip.sx, pTip.sy, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // 1. Caster Offset Line (Spindle to Knife Contact)
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = "rgba(245, 158, 11, 0.6)";
+    ctx.strokeStyle = telemetry.isSwiveling ? "rgba(0, 229, 255, 0.8)" : "rgba(245, 158, 11, 0.75)";
     ctx.setLineDash([3, 2]);
     ctx.beginPath();
     ctx.moveTo(pSpindle.sx, pSpindle.sy);
@@ -69,31 +100,31 @@ export class ToolheadRenderer {
     // 2. Machine Spindle Reticle (Precision Concentric Crosshair)
     ctx.strokeStyle = spindleColor;
     ctx.lineWidth = 1.2;
-    ctx.fillStyle = "rgba(245, 158, 11, 0.15)";
+    ctx.fillStyle = "rgba(245, 158, 11, 0.2)";
 
     // Outer ring
     ctx.beginPath();
-    ctx.arc(pSpindle.sx, pSpindle.sy, 6, 0, Math.PI * 2);
+    ctx.arc(pSpindle.sx, pSpindle.sy, 6.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     // Precision crosshair hairs
     ctx.beginPath();
-    ctx.moveTo(pSpindle.sx - 9, pSpindle.sy);
+    ctx.moveTo(pSpindle.sx - 10, pSpindle.sy);
     ctx.lineTo(pSpindle.sx - 2, pSpindle.sy);
     ctx.moveTo(pSpindle.sx + 2, pSpindle.sy);
-    ctx.lineTo(pSpindle.sx + 9, pSpindle.sy);
+    ctx.lineTo(pSpindle.sx + 10, pSpindle.sy);
 
-    ctx.moveTo(pSpindle.sx, pSpindle.sy - 9);
+    ctx.moveTo(pSpindle.sx, pSpindle.sy - 10);
     ctx.lineTo(pSpindle.sx, pSpindle.sy - 2);
     ctx.moveTo(pSpindle.sx, pSpindle.sy + 2);
-    ctx.lineTo(pSpindle.sx, pSpindle.sy + 9);
+    ctx.lineTo(pSpindle.sx, pSpindle.sy + 10);
     ctx.stroke();
 
-    // Center pivot point
+    // Center laser pivot point
     ctx.fillStyle = spindleColor;
     ctx.beginPath();
-    ctx.arc(pSpindle.sx, pSpindle.sy, 1.5, 0, Math.PI * 2);
+    ctx.arc(pSpindle.sx, pSpindle.sy, 1.8, 0, Math.PI * 2);
     ctx.fill();
 
     // 3. Trailing Drag Knife Blade Scalpel Silhouette
@@ -102,33 +133,36 @@ export class ToolheadRenderer {
     ctx.translate(pTip.sx, pTip.sy);
     ctx.rotate(angle);
 
-    // Blade Body
-    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-    ctx.strokeStyle = bladeColor;
-    ctx.lineWidth = 1.2;
+    // Blade Body (Dark gunmetal scalpel)
+    ctx.fillStyle = "rgba(15, 23, 42, 0.95)";
+    ctx.strokeStyle = telemetry.isSwiveling ? "#00e5ff" : bladeColor;
+    ctx.lineWidth = 1.4;
 
     ctx.beginPath();
     ctx.moveTo(0, 0); // Blade cutting contact tip
-    ctx.lineTo(-10, -4);
-    ctx.lineTo(-12, 0);
-    ctx.lineTo(-10, 4);
+    ctx.lineTo(-12, -4.5);
+    ctx.lineTo(-14, 0);
+    ctx.lineTo(-12, 4.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
     // Beveled Cutting Edge
     ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 1.0;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(-7, 0);
+    ctx.lineTo(-9, 0);
     ctx.stroke();
 
-    // Blade Tip Contact Point Glow
-    ctx.fillStyle = telemetry.isSwiveling ? "#00e5ff" : "#ef4444";
+    // Blade Tip Contact Point Glow Dot
+    ctx.fillStyle = telemetry.isSwiveling ? "#00e5ff" : (telemetry.isCutting ? "#10b981" : "#ef4444");
     ctx.beginPath();
-    ctx.arc(0, 0, 2.0, 0, Math.PI * 2);
+    ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
 
     ctx.restore();
     ctx.restore();
