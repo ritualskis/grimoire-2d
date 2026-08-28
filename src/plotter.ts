@@ -107,21 +107,12 @@ export class GrimoirePlotter2D {
     const roundedW = Math.round(width);
     const roundedH = Math.round(height);
 
-    if (
-      Math.abs(this.width - roundedW) < 1 &&
-      Math.abs(this.height - roundedH) < 1
-    ) {
+    if (this.width === roundedW && this.height === roundedH) {
       return;
     }
 
-    const oldWidth = this.width;
-    const oldHeight = this.height;
-
-    // Shift offset so the world point at current center stays invariant without zooming/rescaling
-    if (oldWidth > 0 && oldHeight > 0) {
-      this.offsetX += (roundedW - oldWidth) / 2;
-      this.offsetY += (roundedH - oldHeight) / 2;
-    }
+    // Preserve world coordinate at center of viewport
+    const worldCenter = this.toWorld(this.width / 2, this.height / 2);
 
     this.width = roundedW;
     this.height = roundedH;
@@ -131,6 +122,11 @@ export class GrimoirePlotter2D {
     this.canvas.height = Math.round(roundedH * dpr);
     this.ctx.resetTransform();
     this.ctx.scale(dpr, dpr);
+
+    // Re-align screen center to the exact same world coordinate
+    this.offsetX = this.width / 2 - worldCenter.x * this.scale;
+    this.offsetY = this.height / 2 + worldCenter.y * this.scale;
+
     this.requestRender();
   }
 
