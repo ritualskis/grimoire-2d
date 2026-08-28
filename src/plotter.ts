@@ -7,7 +7,9 @@ import { DARK_CAD_THEME, type PlotterTheme } from "./theme";
 import { ToolheadRenderer } from "./toolheads";
 import type {
   BoundingBox2D,
+  DragKnifeDataset,
   GeometryElement,
+  LayerVisibility,
   PlotterInteractionMode,
   Point2D,
   SheetConfig,
@@ -60,7 +62,10 @@ export class GrimoirePlotter2D {
   private hoveredElement: GeometryElement | null = null;
   private mouseScreenPos: Point2D = { x: 0, y: 0 };
 
+  private rafId: number | null = null;
   private eventListeners: Map<string, PlotterEventListener[]> = new Map();
+  private cleanupFns: Array<() => void> = [];
+  public onCursorMove?: (worldPos: Point2D) => void;
 
   constructor(canvas: HTMLCanvasElement, options?: PlotterOptions) {
     this.canvas = canvas;
@@ -87,6 +92,14 @@ export class GrimoirePlotter2D {
     this.playbackEngine = new PlaybackEngine();
 
     this.bindEvents();
+  }
+
+  public requestRender() {
+    if (this.rafId !== null) return;
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null;
+      this.render();
+    });
   }
 
   public resize(width: number, height: number) {
@@ -118,41 +131,141 @@ export class GrimoirePlotter2D {
     this.canvas.height = Math.round(roundedH * dpr);
     this.ctx.resetTransform();
     this.ctx.scale(dpr, dpr);
-    this.render();
+    this.requestRender();
   }
 
   public setTheme(theme: PlotterTheme) {
     this.theme = theme;
-    this.render();
+    this.requestRender();
   }
 
   public setUnit(unit: Unit) {
     this.unit = unit;
-    this.render();
+    this.requestRender();
   }
 
   public setToolhead(config: ToolheadConfig) {
     this.toolheadConfig = config;
-    this.render();
+    this.requestRender();
   }
 
   public setSheetConfig(config: SheetConfig | null, autoFit = false) {
     this.sheetConfig = config;
     if (autoFit) this.fitView();
-    else this.render();
+    else this.requestRender();
+  }
+
+  public setLayers(layers: LayerVisibility) {
+    if (layers.target !== undefined) this.layerManager.setLayerVisibility("target_contours", layers.target);
+    if (layers.spindle !== undefined) this.layerManager.setLayerVisibility("spindle_path", layers.spindle);
+    if (layers.swivels !== undefined) this.layerManager.setLayerVisibility("swivels", layers.swivels);
+    if (layers.rapids !== undefined) this.layerManager.setLayerVisibility("rapids", layers.rapids);
+    if (layers.grid !== undefined) this.isGridVisible = layers.grid;
+    this.requestRender();
+  }
+
+  public loadDragKnifeData(data: DragKnifeDataset) {
+    if (data.sheetConfig !== undefined) {
+      this.sheetConfig = data.sheetConfig;
+    }
+
+    const segments: ToolpathSegment[] = [];
+    const elements: GeometryElement[] = [];
+
+    if (data.targetContours) {
+      for (let i = 0; i < data.targetContours.length; i++) {
+        const c = data.targetContours[i];
+        if (c && c.vertices.length >= 2) {
+          elements.push({
+            id: `target_${c.id || i}`,
+            type: "polyline",
+            layerId: "target_contours",
+            points: c.vertices.map((v) => ({ x: v.x, y: v.y })),
+            isClosed: c.is_closed,
+            lineWidth: 2.0,
+            strokeColor: "#9333ea",
+          });
+        }
+      }
+    }
+
+    if (data.spindleContours) {
+      for (let cIdx = 0; cIdx < data.spindleContours.length; cIdx++) {
+        const c = data.spindleContours[cIdx];
+        if (!c || c.vertices.length < 2) continue;
+
+        for (let i = 0; i < c.vertices.length - 1; i++) {
+          const vStart = c.vertices[i];
+          const vEnd = c.vertices[i + 1];
+          if (vStart && vEnd) {
+            segments.push({
+              id: `spindle_${cIdx}_${i}`,
+              motionType: "linear",
+              start: vStart,
+              end: vEnd,
+              layerId: "spindle_path",
+              isCut: true,
+            });
+          }
+        }
+        if (c.is_closed && c.vertices.length > 2) {
+          const vLast = c.vertices[c.vertices.length - 1];
+          const vFirst = c.vertices[0];
+          if (vLast && vFirst) {
+            segments.push({
+              id: `spindle_${cIdx}_close`,
+              motionType: "linear",
+              start: vLast,
+              end: vFirst,
+              layerId: "spindle_path",
+              isCut: true,
+            });
+          }
+        }
+      }
+    }
+
+    if (data.swivelArcs) {
+      for (let i = 0; i < data.swivelArcs.length; i++) {
+        const sw = data.swivelArcs[i];
+        if (sw) {
+          segments.push({
+            id: `swivel_${i}`,
+            motionType: sw.direction === "CW" ? "swivel_cw" : "swivel_ccw",
+            start: { x: sw.start.x, y: sw.start.y, z: 0 },
+            end: { x: sw.end.x, y: sw.end.y, z: 0 },
+            center: sw.center,
+            radius: sw.radius,
+            turnAngleDeg: sw.angle_deg,
+            layerId: "swivels",
+            isCut: true,
+          });
+        }
+      }
+    }
+
+    this.elements = elements;
+    this.toolpathSegments = segments;
+    this.playbackEngine.setToolpath(segments);
+
+    if (data.autoFit) {
+      this.fitView();
+    } else {
+      this.requestRender();
+    }
   }
 
   public loadGeometry(elements: GeometryElement[], autoFit = true) {
     this.elements = elements;
     if (autoFit) this.fitView();
-    else this.render();
+    else this.requestRender();
   }
 
   public loadToolpath(segments: ToolpathSegment[], autoFit = true) {
     this.toolpathSegments = segments;
     this.playbackEngine.setToolpath(segments);
     if (autoFit) this.fitView();
-    else this.render();
+    else this.requestRender();
   }
 
   public toScreen(p: Point2D): { sx: number; sy: number } {
@@ -268,6 +381,17 @@ export class GrimoirePlotter2D {
     this.render();
   }
 
+  public destroy() {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.playbackEngine.pause();
+    for (const fn of this.cleanupFns) fn();
+    this.cleanupFns = [];
+    this.eventListeners.clear();
+  }
+
   public render() {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
@@ -333,21 +457,26 @@ export class GrimoirePlotter2D {
     let lastX = 0;
     let lastY = 0;
 
-    // Suppress context menu on right click to allow right-drag panning
-    c.addEventListener("contextmenu", (e) => e.preventDefault());
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    c.addEventListener("contextmenu", onContextMenu);
+    this.cleanupFns.push(() => c.removeEventListener("contextmenu", onContextMenu));
 
-    c.addEventListener("pointerdown", (e) => {
+    const onPointerDown = (e: PointerEvent) => {
       isPanning = true;
       lastX = e.clientX;
       lastY = e.clientY;
       c.style.cursor = "grabbing";
-    });
+    };
+    c.addEventListener("pointerdown", onPointerDown);
+    this.cleanupFns.push(() => c.removeEventListener("pointerdown", onPointerDown));
 
-    c.addEventListener("pointermove", (e) => {
+    const onPointerMove = (e: PointerEvent) => {
       const rect = c.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      this.mouseWorldPos = this.toWorld(sx, sy);
+      const worldPos = this.toWorld(sx, sy);
+      this.mouseWorldPos = worldPos;
+      this.onCursorMove?.(worldPos);
 
       if (isPanning && e.buttons !== 0) {
         const dx = e.clientX - lastX;
@@ -358,7 +487,9 @@ export class GrimoirePlotter2D {
         this.offsetY += dy;
         this.render();
       }
-    });
+    };
+    c.addEventListener("pointermove", onPointerMove);
+    this.cleanupFns.push(() => c.removeEventListener("pointermove", onPointerMove));
 
     const endPan = () => {
       if (isPanning) {
@@ -366,36 +497,34 @@ export class GrimoirePlotter2D {
         c.style.cursor = "crosshair";
       }
     };
-
     c.addEventListener("pointerup", endPan);
     c.addEventListener("pointerleave", endPan);
-
-    // Double click to fit view
-    c.addEventListener("dblclick", () => {
-      this.fitView();
+    this.cleanupFns.push(() => {
+      c.removeEventListener("pointerup", endPan);
+      c.removeEventListener("pointerleave", endPan);
     });
 
-    c.addEventListener(
-      "wheel",
-      (e) => {
-        e.preventDefault();
-        const rect = c.getBoundingClientRect();
-        const sx = e.clientX - rect.left;
-        const sy = e.clientY - rect.top;
+    const onDblClick = () => this.fitView();
+    c.addEventListener("dblclick", onDblClick);
+    this.cleanupFns.push(() => c.removeEventListener("dblclick", onDblClick));
 
-        // If Ctrl key is pressed (pinch-to-zoom) or mouse wheel
-        if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-          const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-          this.zoomAt(sx, sy, factor);
-        } else {
-          // Trackpad two-finger pan
-          this.offsetX -= e.deltaX;
-          this.offsetY -= e.deltaY;
-          this.render();
-        }
-      },
-      { passive: false },
-    );
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = c.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        this.zoomAt(sx, sy, factor);
+      } else {
+        this.offsetX -= e.deltaX;
+        this.offsetY -= e.deltaY;
+        this.render();
+      }
+    };
+    c.addEventListener("wheel", onWheel, { passive: false });
+    this.cleanupFns.push(() => c.removeEventListener("wheel", onWheel));
   }
 
   private drawHoverHalo(element: GeometryElement) {

@@ -29,6 +29,22 @@ export type SheetDatumPosition =
 
 export type ZZeroPosition = "surface" | "bed";
 
+export interface LayerVisibility {
+  target?: boolean;
+  spindle?: boolean;
+  swivels?: boolean;
+  rapids?: boolean;
+  grid?: boolean;
+}
+
+export interface DragKnifeDataset {
+  targetContours?: Array<{ id: string | number; vertices: Point3D[]; is_closed: boolean; cut_depth?: number }>;
+  spindleContours?: Array<{ id: string | number; vertices: Point3D[]; is_closed: boolean; cut_depth?: number }>;
+  swivelArcs?: Array<{ center: Point2D; start: Point2D; end: Point2D; radius: number; angle_deg: number; direction: string }>;
+  sheetConfig?: SheetConfig | null;
+  autoFit?: boolean;
+}
+
 export interface SheetConfig {
   width: number; // Width (X)
   height: number; // Length (Y)
