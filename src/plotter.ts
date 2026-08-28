@@ -603,7 +603,6 @@ export class GrimoirePlotter2D {
     if (!this.sheetConfig || this.sheetConfig.visible === false) return;
     const ctx = this.ctx;
     const cfg = this.sheetConfig;
-    const isMetric = this.unit === "mm";
 
     let minX = 0;
     let minY = 0;
@@ -657,58 +656,10 @@ export class GrimoirePlotter2D {
     ctx.lineWidth = 1.0;
     ctx.strokeRect(pTopLeft.sx, pTopLeft.sy, sheetW, sheetH);
 
-    // 4. Calibrated Left & Top Margin Rulers with Ticks (Vectric Spark Style)
-    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
-    ctx.font = "10px ui-monospace, 'SF Mono', Menlo, monospace";
-
-    const tickStep = isMetric ? (cfg.height > 1000 ? 100 : 50) : (cfg.height > 50 ? 8 : 4);
-    const subTickStep = tickStep / 2;
-
-    // Vertical Y Ticks along left edge
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    for (let y = minY; y <= maxY + 0.01; y += subTickStep) {
-      const sy = this.toScreen({ x: minX, y }).sy;
-      const isMajor = Math.abs(Math.round(y / tickStep) * tickStep - y) < 0.001;
-      const tickLen = isMajor ? 6 : 3;
-
-      ctx.beginPath();
-      ctx.moveTo(pTopLeft.sx - tickLen, sy);
-      ctx.lineTo(pTopLeft.sx, sy);
-      ctx.stroke();
-
-      if (isMajor) {
-        const valText = Math.round(y - minY).toString();
-        ctx.fillText(valText, pTopLeft.sx - 8, sy);
-      }
-    }
-
-    // Horizontal X Ticks along top edge
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    const xTickStep = isMetric ? (cfg.width > 500 ? 50 : 25) : (cfg.width > 20 ? 4 : 2);
-    const xSubTick = xTickStep / 2;
-    for (let x = minX; x <= maxX + 0.01; x += xSubTick) {
-      const sx = this.toScreen({ x, y: maxY }).sx;
-      const isMajor = Math.abs(Math.round(x / xTickStep) * xTickStep - x) < 0.001;
-      const tickLen = isMajor ? 6 : 3;
-
-      ctx.beginPath();
-      ctx.moveTo(sx, pTopLeft.sy - tickLen);
-      ctx.lineTo(sx, pTopLeft.sy);
-      ctx.stroke();
-
-      if (isMajor) {
-        const valText = Math.round(x - minX).toString();
-        ctx.fillText(valText, sx, pTopLeft.sy - 8);
-      }
-    }
-
-    // 5. Origin Datum Marker (Blue target dot)
+    // 4. Origin Datum Marker (Blue target dot)
     const datumScreen = this.toScreen({ x: cfg.originX, y: cfg.originY });
     ctx.beginPath();
-    ctx.arc(datumScreen.sx, datumScreen.sy, 6, 0, Math.PI * 2);
+    ctx.arc(datumScreen.sx, datumScreen.sy, 5, 0, Math.PI * 2);
     ctx.fillStyle = "#2563eb";
     ctx.fill();
     ctx.strokeStyle = "#ffffff";
@@ -763,20 +714,19 @@ export class GrimoirePlotter2D {
 
   private drawGrid() {
     const ctx = this.ctx;
-    const isMetric = this.unit === "mm";
+    if (this.scale <= 0) return;
 
-    const candidateSteps = isMetric
-      ? [0.1, 0.5, 1, 5, 10, 20, 50, 100, 250, 500]
-      : [0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0];
+    // Dynamically compute clean 1, 2, 5 * 10^k grid intervals based on zoom scale
+    const targetPixelSpacing = 80;
+    const rawStep = targetPixelSpacing / this.scale;
+    const exp = Math.floor(Math.log10(Math.max(1e-6, rawStep)));
+    const base = Math.pow(10, exp);
+    const mult = rawStep / base;
+    let step = base;
+    if (mult >= 5) step = 5 * base;
+    else if (mult >= 2) step = 2 * base;
+    else step = base;
 
-    const minPixelSpacing = 70;
-    let step: number = candidateSteps[candidateSteps.length - 1] ?? 10;
-    for (const c of candidateSteps) {
-      if (c * this.scale >= minPixelSpacing) {
-        step = c;
-        break;
-      }
-    }
     this.interactionManager.gridSpacing = step;
 
     const topLeft = this.toWorld(0, 0);
@@ -803,24 +753,6 @@ export class GrimoirePlotter2D {
       ctx.lineTo(this.width, sy);
     }
     ctx.stroke();
-
-    // Grid Coordinates along margins
-    ctx.font = "10px ui-monospace, 'SF Mono', Menlo, Monaco, monospace";
-    ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
-
-    for (let x = startX; x <= endX; x += step) {
-      const sx = this.toScreen({ x, y: 0 }).sx;
-      if (sx > 50 && sx < this.width - 50) {
-        ctx.fillText(x.toFixed(isMetric ? 0 : 2), sx + 3, this.height - 8);
-      }
-    }
-    for (let y = startY; y <= endY; y += step) {
-      const sy = this.toScreen({ x: 0, y }).sy;
-      if (sy > 30 && sy < this.height - 30) {
-        ctx.fillText(y.toFixed(isMetric ? 0 : 2), 10, sy - 3);
-      }
-    }
-
     ctx.restore();
   }
 
@@ -994,20 +926,18 @@ export class GrimoirePlotter2D {
 
   private drawScaleRuler() {
     const ctx = this.ctx;
-    const isMetric = this.unit === "mm";
+    if (this.scale <= 0) return;
 
-    const candidateRulers = isMetric
-      ? [1, 2, 5, 10, 20, 50, 100, 250, 500]
-      : [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
+    const targetPx = 80;
+    const rawVal = targetPx / this.scale;
+    const exp = Math.floor(Math.log10(Math.max(1e-6, rawVal)));
+    const base = Math.pow(10, exp);
+    const mult = rawVal / base;
+    let rulerVal = base;
+    if (mult >= 5) rulerVal = 5 * base;
+    else if (mult >= 2) rulerVal = 2 * base;
+    else rulerVal = base;
 
-    const targetPx = 90;
-    let rulerVal: number = candidateRulers[0] ?? 10;
-    for (const r of candidateRulers) {
-      if (r * this.scale >= targetPx) {
-        rulerVal = r;
-        break;
-      }
-    }
     const rulerPx = rulerVal * this.scale;
     const startX = 18;
     const startY = this.height - 22;
