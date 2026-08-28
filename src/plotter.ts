@@ -333,6 +333,9 @@ export class GrimoirePlotter2D {
     let lastX = 0;
     let lastY = 0;
 
+    // Suppress context menu on right click to allow right-drag panning
+    c.addEventListener("contextmenu", (e) => e.preventDefault());
+
     c.addEventListener("pointerdown", (e) => {
       isPanning = true;
       lastX = e.clientX;
@@ -367,6 +370,11 @@ export class GrimoirePlotter2D {
     c.addEventListener("pointerup", endPan);
     c.addEventListener("pointerleave", endPan);
 
+    // Double click to fit view
+    c.addEventListener("dblclick", () => {
+      this.fitView();
+    });
+
     c.addEventListener(
       "wheel",
       (e) => {
@@ -374,8 +382,17 @@ export class GrimoirePlotter2D {
         const rect = c.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
-        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-        this.zoomAt(sx, sy, factor);
+
+        // If Ctrl key is pressed (pinch-to-zoom) or mouse wheel
+        if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+          this.zoomAt(sx, sy, factor);
+        } else {
+          // Trackpad two-finger pan
+          this.offsetX -= e.deltaX;
+          this.offsetY -= e.deltaY;
+          this.render();
+        }
       },
       { passive: false },
     );
