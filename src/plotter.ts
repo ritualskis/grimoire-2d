@@ -806,11 +806,25 @@ export class GrimoirePlotter2D {
         ctx.lineWidth = 2.4;
 
         if (seg.center && seg.radius) {
-          const c = this.toScreen(seg.center);
-          const rPx = seg.radius * this.scale;
-          const a1 = -Math.atan2(seg.start.y - seg.center.y, seg.start.x - seg.center.x);
-          const a2 = -Math.atan2(seg.end.y - seg.center.y, seg.end.x - seg.center.x);
-          ctx.arc(c.sx, c.sy, rPx, a1, a2, seg.motionType === "swivel_ccw");
+          const center = seg.center;
+          const r = seg.radius;
+          const a1 = Math.atan2(seg.start.y - center.y, seg.start.x - center.x);
+          const a2 = Math.atan2(seg.end.y - center.y, seg.end.x - center.x);
+          const isCCW = seg.motionType === "swivel_ccw";
+          let sweep = a2 - a1;
+          if (isCCW && sweep <= 0) sweep += Math.PI * 2;
+          if (!isCCW && sweep >= 0) sweep -= Math.PI * 2;
+
+          const steps = 16;
+          ctx.moveTo(s.sx, s.sy);
+          for (let step = 1; step <= steps; step++) {
+            const t = step / steps;
+            const ang = a1 + sweep * t;
+            const px = center.x + Math.cos(ang) * r;
+            const py = center.y + Math.sin(ang) * r;
+            const sp = this.toScreen({ x: px, y: py });
+            ctx.lineTo(sp.sx, sp.sy);
+          }
         } else {
           ctx.moveTo(s.sx, s.sy);
           ctx.lineTo(e.sx, e.sy);
